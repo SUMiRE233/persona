@@ -66,6 +66,7 @@ DOMAINS = [
     "mail_mock",  # mail accounts and write paths (/api/v1/mail/…, GET /mock/mail), MOCK_MAIL, MOCK_GOOGLE, MOCK_OUTLOOK
     "hub_update_mock",  # the hub's own update (/api/v1/hub/update…, GET /mock/hub_update), MOCK_HUB_UPDATE
     "imessage_mock",  # Messages' reader (/api/v1/imessage…), MOCK_IMESSAGE; the connector stays in mock_hub.py
+    "integrations_projection_mock",  # Per-manager Integrations reads and mixed rollout, MOCK_INTEGRATIONS_MATRIX
     "saved_prompts_mock",  # Settings › Saved Prompts (/api/v1/assistant/saved-prompts…), MOCK_SAVED_PROMPTS
     "urgent_ring_mock",  # an urgent call ringing the web (GET /mock/urgent_ring, call_ring), MOCK_URGENT_RING
     "link_switch_mock",  # SSH to Persona Link scenarios (/api/v1/machines/{mid}/link-switch), MOCK_LINK_SWITCH
@@ -117,6 +118,7 @@ DOMAINS = [
     "quiet_run_mock",  # a scheduled run that ended as nothing to report (#20495), MOCK_QUIET_RUN
     "inbox_scopes_mock",  # connector items with channels and an extension's Inbox scopes (#21259), MOCK_INBOX_SCOPES
     "model_groups_mock",  # a gateway's own model IDs for the user's model groups (#21262), MOCK_MODEL_GROUP_RULES (with MOCK_MODEL_PICK)
+    "watches_mock",  # Watching for You: list, pause, resume and delete (/api/v1/assistant/watches…, #21594), MOCK_WATCHES
 ]
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
