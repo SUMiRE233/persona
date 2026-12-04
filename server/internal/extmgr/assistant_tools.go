@@ -65,7 +65,11 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 		return v, ok
 	}
 	taken := map[string]bool{}
-	for _, p := range ps.reg.List() {
+	// Snapshots (not List) copies each mutable Record under the registry lock and shares the immutable effective
+	// Manifest, so a concurrent contribution switch (SetContribution writes the record and replaces Manifest under
+	// that lock) cannot race this walk's reads of p.Record/p.Manifest. The returned per-p copy is private to the
+	// walk; the manifest it points at is published immutable.
+	for _, p := range ps.reg.Snapshots() {
 		if !p.Record.Enabled || p.Problem != "" || p.Manifest == nil || extension.DeclaresMemorySources(p) {
 			continue
 		}
