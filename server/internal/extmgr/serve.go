@@ -834,10 +834,10 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 	if !h.ready(ctx) {
 		return proto.ToolResult{}, false
 	}
-	switch {
-	case assistant && h.memoryWithheld(name): // memory_sources.go
+	if assistant && h.memoryWithheld(name) { // memory_sources.go
 		return memoryWithheldResult(name), true
-	case h.connectors.Offers(name) && (assistant || h.connectors.ForAgents(name)):
+	}
+	if h.connectors.Offers(name) && (assistant || h.connectors.ForAgents(name)) {
 		if !assistant {
 			ctx = connector.WithoutOwnerCaller(ctx)
 			if cc, ok := connector.CallContextOf(ctx); ok && cc.ConversationID != "" {
@@ -846,9 +846,14 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 			}
 		}
 		return h.callConnector(ctx, asker{machine, session}, name, args), true
-	case h.isOfferedTool(ctx, name, assistant):
-		t, _ := h.offered(ctx, name, assistant)
+	}
+	// Resolve the extension offer once and dispatch that exact value. A live registry/switch change between two
+	// lookups must not make the second lookup return the zero offeredTool (its ext is nil), which callMCPTool would
+	// dereference; if the single lookup misses, fall through to the built-in tools and finally handled=false.
+	if t, ok := h.offered(ctx, name, assistant); ok {
 		return h.callMCPTool(ctx, asker{machine, session}, t, args, assistant), true
+	}
+	switch {
 	case assistant && name == larkImageTool:
 		return h.callLarkImage(ctx, args), true
 	case assistant && isComputerTool(name):

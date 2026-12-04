@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -188,13 +189,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			tools = append(tools, s.healthTools(ctx, machine, session)...)
 			tools = append(tools, s.externalSourceTools(ctx, machine, session)...)
 			tools = append(tools, s.externalWatchTools(ctx, machine, session)...)
-			tools = s.guardTools(ctx, machine, session, tools)
-			if s.extTools != nil && s.agentCallerSpace(ctx, machine, session) != "" {
-				// An extension's tools are offered in the main space only (docs/extensions/extensions.md
-				// "Assistant tools (`mcp_tools`, #13401)"): a health, domain or other space conversation's list
-				// drops them, and its call is refused below.
-				tools = slices.DeleteFunc(tools, func(t proto.Tool) bool { return s.extTools.ExtensionAssistantTool(t.Name) })
-			}
+			tools = exttools.FilterMainSpace(s.guardTools(ctx, machine, session, tools), s.ext, s.agentCallerSpace(ctx, machine, session))
 			tools = append(tools, s.spaceTools(ctx, machine, session)...) // space_state_update (track_space_md.go)
 		}
 		if !assistant {
@@ -297,9 +292,9 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		}
 		return s.agentKnowledgeCall(ctx, name, args)
 	}
-	extTool := assistant && s.extTools != nil && s.extTools.ExtensionAssistantTool(name)
-	if extTool && s.agentCallerSpace(ctx, machine, session) != "" {
-		return proto.TextResult(name+" is not offered in this conversation", true)
+	extTool, extResult, extRefused := exttools.BeforeCall(s.ext, assistant, name, s.agentCallerSpace(ctx, machine, session))
+	if extRefused {
+		return extResult // NotOfferedResult is already an error result with the exact sentence
 	}
 	if s.ext != nil { // the connectors', Cua's, ego's: ctx is the node's call (its caller going away withdraws a card)
 		if s.ext.ConnectorTool(name) || extTool { // a connector or an extension mcp_tools call is told where it comes from (connector_context.go)

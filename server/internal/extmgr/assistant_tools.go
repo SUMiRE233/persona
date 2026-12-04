@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,8 +26,9 @@ import (
 // main-space boundary (assistant/fleet_tools.go). Write tools and their owner card land in the following slice.
 
 // mcpToolCallTimeout bounds one extension mcp_tools.call: a read tool may take up to two minutes. A call is never
-// retried, so a slow or failing tool is reported once.
-const mcpToolCallTimeout = 2 * time.Minute
+// retried, so a slow or failing tool is reported once. It is a variable (like the host's timing vars) so tests can
+// shorten the wait and exercise the timeout mapping without waiting two minutes.
+var mcpToolCallTimeout = 2 * time.Minute
 
 // offeredTool is one extension-declared read tool the manager currently offers: its installed package, the manifest
 // item and whether coding Agents get it (the item's agents flag honoured only for an official-market or
@@ -130,12 +132,6 @@ func (h *Manager) ExtensionAssistantTool(name string) bool {
 	return ok
 }
 
-// isOfferedTool is the CallTool switch's helper wrapping offered.
-func (h *Manager) isOfferedTool(ctx context.Context, name string, assistant bool) bool {
-	_, ok := h.offered(ctx, name, assistant)
-	return ok
-}
-
 // callMCPTool runs one offered read tool in its extension's program through mcp_tools.call. An on_call program is
 // held and woken (Hold + Wait) before the call; the call itself is bounded by mcpToolCallTimeout. Errors are mapped
 // to model-facing text with the tool name, as connector errors are; nothing here retries.
@@ -166,14 +162,18 @@ func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args
 		}
 	}
 	var raw json.RawMessage
-	err := hp.proc.Call(cctx, extwire.MCPToolsCallMethod, params, &raw)
+	// The host otherwise caps every Proc.Call at Spec.CallTimeout or host.DefaultCall (30s for an mcp_tools-only
+	// package, which declares no connectors and so gets no 2-minute Spec.CallTimeout). Pass the two-minute bound as a
+	// per-call override so this method's contract (and the message below) holds; other calls to the same program keep
+	// their own timeout.
+	err := hp.proc.Call(host.WithCallTimeout(cctx, mcpToolCallTimeout), extwire.MCPToolsCallMethod, params, &raw)
 	if err != nil {
 		var re *rpc.Error
 		switch {
+		case isMCPToolTimeout(err, cctx):
+			return proto.TextResult(name+": the extension did not answer within 2 minutes", true)
 		case errors.As(err, &re):
 			return proto.TextResult(name+": "+re.Message, true)
-		case errors.Is(err, context.DeadlineExceeded) || cctx.Err() == context.DeadlineExceeded:
-			return proto.TextResult(name+": the extension did not answer within 2 minutes", true)
 		default:
 			return proto.TextResult(name+": "+err.Error(), true)
 		}
@@ -187,6 +187,18 @@ func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args
 		images = append(images, connector.ToolImage{Mime: img.Mime, Data: img.Data, Caption: img.Caption})
 	}
 	return connector.ToolResult(connector.ToolAnswer{Text: result.Text, Images: images, Views: result.Views})
+}
+
+// isMCPToolTimeout reports whether a call failed because its two-minute bound elapsed: a bare context deadline, the
+// call's own context deadline, or the host's wrapped CodeTimeout rpc error (Proc.call wraps a timeout in
+// newCallTimeout, which carries *rpc.Error{Code: extension.CodeTimeout}). A program's own coded error (e.g.
+// example_failed) is not a timeout and keeps its message.
+func isMCPToolTimeout(err error, cctx context.Context) bool {
+	if errors.Is(err, context.DeadlineExceeded) || cctx.Err() == context.DeadlineExceeded {
+		return true
+	}
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code == extension.CodeTimeout
 }
 
 // assistantToolsKey is the identity of the offered set the assistant lists: each tool's extension id and version,
@@ -207,11 +219,41 @@ func (h *Manager) assistantToolsKey(ctx context.Context) string {
 // notifyAssistantTools invokes Options.MCPToolsChanged only when the offered set's key differs from the last one
 // kept on the Manager: an install, upgrade, switch or market change that alters the tools wakes running personad mcp
 // watches, while an unrelated config save or a repeated registry event leaves them alone.
+//
+// During Run's startup this is reached from startConnectors -> attachExtensions -> syncAgentSkillsEverywhere BEFORE
+// Run closes h.started (serve.go). Computing the key calls offeredTools, whose h.ready waits on that same channel;
+// notifying inline would deadlock Run, because Run itself is the goroutine that closes h.started. The first
+// notification is therefore deferred until h.started is closed; every later registry event (once Run is past startup)
+// notifies inline. The key dedup makes a deferred and an inline notification race harmless.
 func (h *Manager) notifyAssistantTools(ctx context.Context) {
 	if h.opts.MCPToolsChanged == nil {
 		return
 	}
-	key := h.assistantToolsKey(ctx)
+	select {
+	case <-h.started:
+	default:
+		go h.notifyAssistantToolsAfterStarted(ctx)
+		return
+	}
+	h.notifyAssistantToolsNow()
+}
+
+// notifyAssistantToolsAfterStarted waits for Run to finish startup and then sends the deferred initial notification.
+// The startup context ends when the manager stops; a stop before h.started closes drops the notification (the next
+// startup computes the key fresh).
+func (h *Manager) notifyAssistantToolsAfterStarted(ctx context.Context) {
+	select {
+	case <-h.started:
+	case <-ctx.Done():
+		return
+	}
+	h.notifyAssistantToolsNow()
+}
+
+// notifyAssistantToolsNow computes the current key and fires the callback once per distinct key. It must run only
+// after h.started is closed (or from a path whose ready gate is already satisfied).
+func (h *Manager) notifyAssistantToolsNow() {
+	key := h.assistantToolsKey(context.Background())
 	if last, ok := h.mcpToolsKey.Load().(string); ok && last == key {
 		return
 	}

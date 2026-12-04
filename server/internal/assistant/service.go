@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
@@ -178,8 +179,9 @@ type Service struct {
 	taskStarting atomic.Int64
 	// leaderStarts counts leaders through linking: only legacy one-shot discovery waits for them (task_leader.go).
 	leaderStarts atomic.Int64
-	// mcpChanges wakes tool discovery when task membership or leader rights change.
-	mcpChanges mcpToolChanges
+	// mcpChanges wakes tool discovery when task membership, leader rights, visibility, language or the extension
+	// manager's MCPToolsChanged signal change the tool list; the cursor lives in the exttools component.
+	mcpChanges exttools.Changes
 	// toolNodeWait overrides default per-method tool node timeouts in tests (tool_node_wait.go).
 	toolNodeWait map[string]time.Duration
 	// ext is the extensions' tools in this process (extensions.go SetExtensions); nil: none (tests).
@@ -208,9 +210,6 @@ type Service struct {
 	// heard is told when the owner speaks in a conversation (extensions.go ownerHeard): the extensions' when they
 	// listen; nil: none.
 	heard ownerHeard
-	// extTools reports the extension-declared mcp_tools currently offered (extensions.go
-	// extensionAssistantTools): the main-space-only filter and call route; nil: none (tests).
-	extTools extensionAssistantTools
 	// humanSent: the messages a person's own app sent, as the hub vouched (secret_handoff.go).
 	humanSent humanSends
 	// originDevices tracks the hub-authenticated paired device ID of the latest user turn per conversation

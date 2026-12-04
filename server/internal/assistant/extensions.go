@@ -121,13 +121,6 @@ type ExtensionTools interface {
 	MailAttachment(ctx context.Context, req proto.MailAttachmentRequest) (proto.MailAttachment, error)
 }
 
-// extensionAssistantTools is the manager's live view of the extension-declared mcp_tools it currently offers
-// (internal/extmgr.Manager.ExtensionAssistantTool). The assistant uses it to keep those tools in the main space
-// only and to route their calls through the manager's mcp_tools.call path.
-type extensionAssistantTools interface {
-	ExtensionAssistantTool(name string) bool
-}
-
 // ownerHeard is told when the owner speaks in one of the assistant's conversations, a message or an answer to its
 // question (extmgr: a computer-use session the user stopped on a Mac starts again on that conversation's next call,
 // #7590). It must not block.
@@ -153,7 +146,6 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 	s.integrationReads, _ = e.(integrationReads)
 	s.trackKindsExt, _ = e.(domainTrackKinds)
 	s.heard, _ = e.(ownerHeard)
-	s.extTools, _ = e.(extensionAssistantTools)
 	if r, ok := e.(launcherSecrets); ok {
 		s.refs = r
 	}
