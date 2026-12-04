@@ -4,7 +4,19 @@ on:
   # Signing belongs only to the administrator-gated release workflow. Development and pull-request checks build
   # unsigned artifacts, so this workflow never receives a certificate or a notarization key.
   workflow_call:
+    inputs:
+      version:
+        description: 'Optional semver package version (e.g. 0.10.0-beta.1) passed as PERSONA_DESKTOP_VERSION; empty keeps package.json version.'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional semver package version (e.g. 0.10.0-beta.1); empty keeps package.json version.'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -127,6 +139,7 @@ jobs:
         shell: bash
         env:
           PERSONA_DESKTOP_APP_ID: com.example.persona.desktop
+          PERSONA_DESKTOP_VERSION: ${{ inputs.version }}
         run: scripts/ci/desktop-package.sh win
       - uses: actions/upload-artifact@v4
         if: always()
@@ -142,6 +155,7 @@ jobs:
           path: |
             desktop/release/*.exe
             desktop/release/latest.yml
+            desktop/release/beta.yml
           if-no-files-found: error
           retention-days: 7
 
