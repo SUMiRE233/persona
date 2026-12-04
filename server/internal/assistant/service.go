@@ -207,6 +207,9 @@ type Service struct {
 	// heard is told when the owner speaks in a conversation (extensions.go ownerHeard): the extensions' when they
 	// listen; nil: none.
 	heard ownerHeard
+	// extTools reports the extension-declared mcp_tools currently offered (extensions.go
+	// extensionAssistantTools): the main-space-only filter and call route; nil: none (tests).
+	extTools extensionAssistantTools
 	// humanSent: the messages a person's own app sent, as the hub vouched (secret_handoff.go).
 	humanSent humanSends
 	// originDevices tracks the hub-authenticated paired device ID of the latest user turn per conversation

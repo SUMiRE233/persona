@@ -39,6 +39,11 @@ func (c *mcpToolChanges) notify() {
 	c.cursor, c.changed = randomHex(16), make(chan struct{})
 }
 
+// extensionToolsChanged is the extmgr Manager's MCPToolsChanged callback: an enabled extension's read tools were
+// offered, removed or changed (an install, upgrade, switch or market change), so running personad mcp processes
+// watching the tool list re-list through the cursor.
+func (s *Service) extensionToolsChanged() { s.mcpChanges.notify() }
+
 // mcpToolsHeartbeat is a discovery heartbeat, not a legacy startup wait. Revision-aware calls never use leaderListWait.
 var mcpToolsHeartbeat = 30 * time.Second
 

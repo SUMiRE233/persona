@@ -786,12 +786,24 @@ var errNoAppMethod = errors.New("no such method")
 // ---- the nodes' MCP tools and gated commands that are the extensions' (the assistant's fleet_tools.go asks) ----
 
 // AgentTools are the tools of the connectors that are ok for every agent, and for the assistant's conversations
-// also Cua's, ego's and the connectors' only it gets (in the order the agents always got them).
+// also Cua's, ego's and the connectors' only it gets (in the order the agents always got them). Enabled extensions'
+// switched-on read mcp_tools are appended here too: the agents list gets the tools marked agents from an
+// official/dev package, the assistant-only list every other offered read tool (assistant_tools.go).
 func (h *Manager) AgentTools(ctx context.Context, assistant bool) (agents, assistantOnly []proto.Tool) {
 	if !h.ready(ctx) {
 		return nil, nil
 	}
+	var extAgentTools, extAssistantTools []proto.Tool
+	for _, t := range h.offeredTools(ctx) {
+		def := h.toolDef(ctx, t)
+		if t.agents {
+			extAgentTools = append(extAgentTools, def)
+		} else {
+			extAssistantTools = append(extAssistantTools, def)
+		}
+	}
 	agents = h.connectors.ToolsFor(ctx, true)
+	agents = append(agents, extAgentTools...)
 	if assistant {
 		assistantOnly = append(assistantOnly, h.computerTools()...)
 		assistantOnly = append(assistantOnly, h.browserTools()...)
@@ -803,6 +815,7 @@ func (h *Manager) AgentTools(ctx context.Context, assistant bool) (agents, assis
 			assistantOnly = append(assistantOnly, mcpTool(larkImageTool))
 		}
 		assistantOnly = append(assistantOnly, h.connectors.ToolsFor(ctx, false)...)
+		assistantOnly = append(assistantOnly, extAssistantTools...)
 		// A memory extension's read tools reach the assistant's conversations around the hub's filter (memory_sources.go).
 		agents, assistantOnly = h.withoutMemoryReads(agents), h.withoutMemoryReads(assistantOnly)
 	}
@@ -833,6 +846,9 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 			}
 		}
 		return h.callConnector(ctx, asker{machine, session}, name, args), true
+	case h.isOfferedTool(ctx, name, assistant):
+		t, _ := h.offered(ctx, name, assistant)
+		return h.callMCPTool(ctx, asker{machine, session}, t, args, assistant), true
 	case assistant && name == larkImageTool:
 		return h.callLarkImage(ctx, args), true
 	case assistant && isComputerTool(name):
@@ -881,6 +897,9 @@ func (h *Manager) InboxVisibilitySource(name string) (string, bool) {
 func (h *Manager) ToolAccess(name string) (known, readOnly bool) {
 	if h.connectors != nil && h.connectors.Offers(name) {
 		return true, h.connectors.ReadOnly(name)
+	}
+	if t, ok := h.offered(context.Background(), name, true); ok {
+		return true, t.item.Access == wire.MCPToolAccessRead
 	}
 	switch {
 	case name == larkImageTool:
