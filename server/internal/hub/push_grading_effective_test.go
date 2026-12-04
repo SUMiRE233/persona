@@ -249,3 +249,158 @@ func TestPushGradingLegacyReasonAdapter(t *testing.T) {
 		}
 	}
 }
+
+// Scheduled/watch task notify_user pushes and one-time owner-asked notices carry the server-verified
+// PushGateSubscribed class (card sources notify_scheduled / notify_owner_asked). Even when the model call supplies
+// an explicit push_level:"P1", the subscribed delivery must be floored to P0 so the default P1 action (hold) does
+// not suppress it. An ordinary unrequested notify_user with explicit P1 keeps P1 and is held under the defaults.
+func TestApplyPushGradingNotifyUserLevelScheduledExplicitLevelFloor(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	cfg := gradingEffectiveConfig(t, `{"version":1,"enabled":true}`) // default actions: P0 push, P1 hold, P2 silence
+	attention := assistantwire.Attention{Mode: assistantwire.AttentionNormal}
+
+	levelCases := []struct {
+		name      string
+		gateClass assistantwire.PushGateClass
+		explicit  string
+		derived   string
+		isMain    bool
+		wantLevel string
+	}{
+		{
+			name:      "explicit P1 scheduled subscribed floors to P0 (non-main task conversation)",
+			gateClass: assistantwire.PushGateSubscribed, explicit: assistantwire.LevelP1, derived: assistantwire.LevelP1,
+			isMain: false, wantLevel: assistantwire.LevelP0,
+		},
+		{
+			name:      "explicit P1 owner-asked subscribed floors to P0 (main conversation)",
+			gateClass: assistantwire.PushGateSubscribed, explicit: assistantwire.LevelP1, derived: assistantwire.LevelP1,
+			isMain: true, wantLevel: assistantwire.LevelP0,
+		},
+		{
+			name:      "explicit P2 subscribed is not promoted and stays P2 (silenced)",
+			gateClass: assistantwire.PushGateSubscribed, explicit: assistantwire.LevelP2, derived: assistantwire.LevelP2,
+			isMain: false, wantLevel: assistantwire.LevelP2,
+		},
+		{
+			name:      "explicit P0 subscribed stays P0",
+			gateClass: assistantwire.PushGateSubscribed, explicit: assistantwire.LevelP0, derived: assistantwire.LevelP0,
+			isMain: false, wantLevel: assistantwire.LevelP0,
+		},
+		{
+			name:      "level-less subscribed keeps the existing default P0 promotion",
+			gateClass: assistantwire.PushGateSubscribed, explicit: "", derived: assistantwire.LevelP1,
+			isMain: false, wantLevel: assistantwire.LevelP0,
+		},
+		{
+			name:      "ordinary unrequested notify_user explicit P1 stays P1 (silent gate class)",
+			gateClass: assistantwire.PushGateSilent, explicit: assistantwire.LevelP1, derived: assistantwire.LevelP1,
+			isMain: false, wantLevel: assistantwire.LevelP1,
+		},
+		{
+			name:      "ordinary unrequested notify_user explicit P1 stays P1 (empty gate class)",
+			gateClass: "", explicit: assistantwire.LevelP1, derived: assistantwire.LevelP1,
+			isMain: true, wantLevel: assistantwire.LevelP1,
+		},
+	}
+	for _, tc := range levelCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := applyPushGradingNotifyUserLevel(cfg, false, tc.isMain, tc.explicit, tc.derived, tc.gateClass)
+			if got != tc.wantLevel {
+				t.Fatalf("applyPushGradingNotifyUserLevel = %q, want %q", got, tc.wantLevel)
+			}
+			// The derived level drives the default action: the floored subscribed P0 pushes; the ordinary P1 is held.
+			policy := pushPolicy{kind: assistantwire.NotifyPush, level: got, relatedKey: "fresh-" + tc.name,
+				manager: assistantwire.AssistantID}
+			out := evaluatePushGradingEffective(now, cfg, policy, nil)
+			if out.Level != tc.wantLevel {
+				t.Fatalf("evaluator level = %q, want %q", out.Level, tc.wantLevel)
+			}
+			if tc.wantLevel == assistantwire.LevelP0 && (!out.Allow || out.Reason != "") {
+				t.Fatalf("subscribed P0 must deliver under default actions: outcome=%+v", out)
+			}
+			if tc.wantLevel == assistantwire.LevelP1 && (out.Allow || out.Reason != pushGradingOutcomeHeld) {
+				t.Fatalf("ordinary explicit P1 must be held under default actions: outcome=%+v", out)
+			}
+			if tc.wantLevel == assistantwire.LevelP2 && (out.Allow || out.Reason != pushGradingOutcomeSilenced) {
+				t.Fatalf("explicit P2 must stay silenced under default actions: outcome=%+v", out)
+			}
+		})
+	}
+
+	// Full live decision path (the caller that passes policy.level as explicit unless derivedLevel is set):
+	// an explicit-P1 subscribed scheduled notice is allowed at P0; the same notice without the subscribed class
+	// is held as a legacy P1 intercept.
+	scheduled := pushPolicy{kind: assistantwire.NotifyPush, level: assistantwire.LevelP1, asked: true,
+		manager: assistantwire.AssistantID, gateClass: assistantwire.PushGateSubscribed}
+	evalScheduled := evaluatePushGradingDecision(now, cfg, cfg, attention, nil, scheduled)
+	if !evalScheduled.Allow || evalScheduled.EffectiveLevel != assistantwire.LevelP0 || evalScheduled.Reason != "" {
+		t.Fatalf("explicit-P1 scheduled decision = %+v, want allowed P0", evalScheduled)
+	}
+
+	unrequested := pushPolicy{kind: assistantwire.NotifyPush, level: assistantwire.LevelP1, asked: true,
+		manager: assistantwire.AssistantID, gateClass: assistantwire.PushGateSilent}
+	evalUnrequested := evaluatePushGradingDecision(now, cfg, cfg, attention, nil, unrequested)
+	if evalUnrequested.Allow || evalUnrequested.EffectiveLevel != assistantwire.LevelP1 ||
+		evalUnrequested.Reason != pushGradingOutcomeHeld || evalUnrequested.LiveReason != interceptReasonP1 {
+		t.Fatalf("ordinary explicit-P1 decision = %+v, want held P1 (%s)", evalUnrequested, interceptReasonP1)
+	}
+}
+
+// B1: the explicit-P1 subscribed floor is applied BEFORE the non-main OthersMax cap, so an owner-configured
+// others_max:"P1" still bounds the promoted P0 back to P1; with no cap the same alert floors to P0. Explicit P2 is
+// not promoted and remains P2 even for a subscribed notice.
+func TestApplyPushGradingNotifyUserLevelOthersMaxCapsExplicitP1(t *testing.T) {
+	capped := gradingEffectiveConfig(t, `{"version":1,"enabled":true,"notify_user":{"others_max":"P1"}}`)
+	if capped.NotifyUser.OthersMax != assistantwire.LevelP1 {
+		t.Fatalf("test config did not parse others_max: %+v", capped.NotifyUser)
+	}
+	got := applyPushGradingNotifyUserLevel(capped, false, false, assistantwire.LevelP1, assistantwire.LevelP1, assistantwire.PushGateSubscribed)
+	if got != assistantwire.LevelP1 {
+		t.Fatalf("explicit P1 subscribed with others_max P1 = %q, want owner cap P1", got)
+	}
+	// The capped P1 then follows the default P1 action (hold): the owner cap is respected end to end.
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	out := evaluatePushGradingEffective(now, capped,
+		pushPolicy{kind: assistantwire.NotifyPush, level: got, relatedKey: "capped-scheduled", manager: assistantwire.AssistantID}, nil)
+	if out.Allow || out.Level != assistantwire.LevelP1 || out.Reason != pushGradingOutcomeHeld {
+		t.Fatalf("capped explicit P1 outcome = %+v, want held P1", out)
+	}
+
+	uncapped := gradingEffectiveConfig(t, `{"version":1,"enabled":true}`)
+	if got := applyPushGradingNotifyUserLevel(uncapped, false, false, assistantwire.LevelP1, assistantwire.LevelP1, assistantwire.PushGateSubscribed); got != assistantwire.LevelP0 {
+		t.Fatalf("explicit P1 subscribed without cap = %q, want P0", got)
+	}
+	if got := applyPushGradingNotifyUserLevel(capped, false, false, assistantwire.LevelP2, assistantwire.LevelP2, assistantwire.PushGateSubscribed); got != assistantwire.LevelP2 {
+		t.Fatalf("explicit P2 subscribed with others_max P1 = %q, want P2 (no promotion)", got)
+	}
+}
+
+// B2: with push grading disabled but an attention mode active, an explicit model P1 on a server-verified
+// subscribed/owner-asked notice still gets the built-in P0 rule; explicit P2 and unrequested P1 keep their level.
+func TestApplyPushGradingNotifyUserLevelDisabledAttentionExplicitP1(t *testing.T) {
+	cfg := gradingEffectiveConfig(t, `{"version":1,"enabled":false}`)
+	if cfg.Enabled {
+		t.Fatal("test config should have grading disabled")
+	}
+	cases := []struct {
+		name      string
+		explicit  string
+		derived   string
+		gateClass assistantwire.PushGateClass
+		want      string
+	}{
+		{"explicit P1 subscribed -> P0", assistantwire.LevelP1, assistantwire.LevelP1, assistantwire.PushGateSubscribed, assistantwire.LevelP0},
+		{"level-less subscribed -> P0", "", assistantwire.LevelP1, assistantwire.PushGateSubscribed, assistantwire.LevelP0},
+		{"explicit P2 subscribed stays P2", assistantwire.LevelP2, assistantwire.LevelP2, assistantwire.PushGateSubscribed, assistantwire.LevelP2},
+		{"explicit P1 unrequested stays P1", assistantwire.LevelP1, assistantwire.LevelP1, assistantwire.PushGateSilent, assistantwire.LevelP1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := applyPushGradingNotifyUserLevel(cfg, true, false, tc.explicit, tc.derived, tc.gateClass)
+			if got != tc.want {
+				t.Fatalf("disabled+attention level = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

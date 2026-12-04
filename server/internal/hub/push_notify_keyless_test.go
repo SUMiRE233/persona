@@ -122,6 +122,10 @@ func TestKeylessNotifyHeldDoesNotSpendCooldown(t *testing.T) {
 	attempts := gradingAttempts(h)
 	n := keylessNotify("m1", "s1", "Build blocked", "Needs action")
 	n.Level = assistantwire.LevelP1
+	// An explicit P1 on a server-verified PushGateSubscribed notice (a scheduled/owner-asked alert) is now floored
+	// to P0 and delivered. The held-P1 cooldown case therefore uses the unrequested class classifyNotifyAlert gives
+	// an ordinary notify_user P1; the default P1 action still holds it.
+	n.GateClass = assistantwire.PushGateSilent
 	out, err := h.deliverPushFrom(assistantwire.AssistantID, n)
 	if err != nil || heldOf(out) != interceptReasonP1 || out.devices != 0 {
 		t.Fatalf("keyless P1 = %+v, err=%v, want grading hold", out, err)

@@ -127,14 +127,19 @@ func pushLevelRank(level string) int {
 // Level-less main-conversation alerts use cfg.NotifyUser.Main (default P1) and
 // level-less non-main alerts use cfg.NotifyUser.Others (default P1), except
 // server-verified owner-subscribed or one-time owner-requested alerts
-// (PushGateSubscribed), which default to P0 unless cfg explicitly overrides
-// notify_user.main / notify_user.others. Non-main alerts are capped to no more
-// urgent than cfg.NotifyUser.OthersMax when configured.
+// (PushGateSubscribed; card sources notify_scheduled / notify_owner_asked),
+// which default to P0 unless cfg explicitly overrides notify_user.main /
+// notify_user.others. Non-main alerts are capped to no more urgent than
+// cfg.NotifyUser.OthersMax when configured. A model-supplied explicit P1 on a
+// PushGateSubscribed notice is likewise floored to P0 BEFORE that cap, so the
+// default delivers it while an owner-configured OthersMax still bounds it; an
+// explicit P2 keeps its silence level. Unrequested notify_user alerts keep their
+// model/cfg level (default P1, held under the default actions).
 func applyPushGradingNotifyUserLevel(cfg pushGradingEffective, attnActive, isMain bool, explicitLevel, derivedLevel string, gateClass assistantwire.PushGateClass) string {
 	if !cfg.Enabled {
 		// When push grading is disabled (including explicit owner enabled:false),
 		// never apply base or extension notify_user overrides during attention modes:
-		// keep only the built-in attention-mode rule (P0 only for server-verified
+		// keep only the built-in attention-mode rule (P0 for server-verified
 		// owner-subscribed/requested notices; unrequested alerts stay P1).
 		if !attnActive {
 			return derivedLevel
@@ -144,6 +149,9 @@ func applyPushGradingNotifyUserLevel(cfg pushGradingEffective, attnActive, isMai
 				return assistantwire.LevelP0
 			}
 			return assistantwire.LevelP1
+		}
+		if gateClass == assistantwire.PushGateSubscribed && normalizePushLevel(explicitLevel) == assistantwire.LevelP1 {
+			return assistantwire.LevelP0
 		}
 		return derivedLevel
 	}
@@ -161,6 +169,13 @@ func applyPushGradingNotifyUserLevel(cfg pushGradingEffective, attnActive, isMai
 		} else {
 			level = normalizePushLevel(cfgLevel)
 		}
+	}
+	// Explicit model P1 on a server-verified subscribed/owner-asked notice is promoted to P0 before the
+	// non-main OthersMax cap, so the default action delivers it and an owner cap still applies. Only P1 is
+	// floored; explicit P2 is left at its (silence) level.
+	if explicitLevel != "" && gateClass == assistantwire.PushGateSubscribed &&
+		normalizePushLevel(level) == assistantwire.LevelP1 {
+		level = assistantwire.LevelP0
 	}
 	if !isMain && cfg.NotifyUser.OthersMax != "" {
 		maxLevel := normalizePushLevel(cfg.NotifyUser.OthersMax)
