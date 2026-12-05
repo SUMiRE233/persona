@@ -44,3 +44,13 @@ export function conversationRoute(mid: string, sid: string, sessions: Record<str
 export function spacePage(space: string, sid: string, at?: string): Route {
   return { name: "track", slug: space, sid, ...(at ? { at } : {}) };
 }
+
+/** Where a relayed message's source conversation opens (its `@title` in the chat): the row the store has for that id
+ *  on any computer, else the assistant's own conversation of that id, else the Persona page of that id, which a relay
+ *  between Persona conversations names. */
+export function sourceConversationRoute(sid: string, sessions: Record<string, Session[]>, assistant: AssistantInfo | null): Route {
+  for (const [mid, rows] of Object.entries(sessions)) if (rows.some((s) => s.session_id === sid)) return conversationRoute(mid, sid, sessions, assistant);
+  const own = assistant?.conversations.find((c) => c.session_id === sid);
+  if (own && assistant) return conversationRoute(own.machine_id || assistant.machine_id, sid, sessions, assistant);
+  return conversationPage(sid);
+}

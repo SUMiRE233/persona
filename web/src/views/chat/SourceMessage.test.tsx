@@ -54,6 +54,18 @@ describe("source messages in the actual transcript renderer", () => {
     expect(preview?.hasAttribute("data-source-folded")).toBe(true);
   });
 
+  it("opens the conversation a relay came from, and keeps its context row on the left as it opens", () => {
+    const value = input(1, `<persona-context kind="doc" title="Selected excerpt" url="">Quoted requirement</persona-context>\nPlease check this`);
+    const host = render([value]);
+    const link = host.querySelector<HTMLButtonElement>("[data-source-link]")!;
+    expect(link.textContent).toBe("@Build review");
+    act(() => link.click());
+    expect(location.pathname).toBe("/persona/test-source");
+    const row = host.querySelector('[data-message-source] button[aria-expanded="false"]')!.parentElement!;
+    expect(row.className).toContain("items-start");
+    expect(row.className).not.toContain("items-end");
+  });
+
   it("shows the source once for consecutive messages", () => {
     const host = render([input(1, "First report"), input(2, "Second report")]);
     expect(host.querySelectorAll(".chat-source-label")).toHaveLength(1);

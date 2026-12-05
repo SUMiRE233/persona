@@ -1,5 +1,8 @@
 import { lazy, Suspense } from "react";
 import { isRelayContext, sourceLabel } from "../../lib/message-source";
+import { sourceConversationRoute } from "../../lib/conversation-page";
+import { navigate } from "../../lib/router";
+import { getState } from "../../lib/store";
 import { parseUserText } from "../../lib/turns";
 import type { UserMessage } from "../../lib/turns";
 import { cx } from "../../ui/atoms";
@@ -54,13 +57,17 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
   const collapsed = promoted && !open;
   return (
     <div className="chat-source" data-message-source={msg.source!.kind} data-source-conversation={msg.source!.conversation_id} data-items={[msg.id, ...msg.images.map((item) => item.id)].join(" ")}>
-      {(!msg.continuedSource || promoted) && <span className="chat-source-label" title={label}>@{label}</span>}
+      {(!msg.continuedSource || promoted) && (msg.source!.conversation_id
+        // the conversation it came from opens (resolved on the press, not on every store change)
+        ? <button type="button" className="chat-source-label text-left hover:underline" title={label} data-source-link
+            onClick={() => { const s = getState(); navigate(sourceConversationRoute(msg.source!.conversation_id!, s.sessions, s.assistant)); }}>@{label}</button>
+        : <span className="chat-source-label" title={label}>@{label}</span>)}
       {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && "line-clamp-3", !open && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
         <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
       </div>}
       {(long || promoted) && <DisclosureButton kind="full" open={open} onToggle={() => setOpen((value) => !value)} />}
       {!collapsed && <>
-        {contexts.length > 0 && <ContextGroup contexts={contexts} />}
+        {contexts.length > 0 && <ContextGroup contexts={contexts} align="start" />}
         {msg.images.length > 0 && <div className="flex flex-wrap gap-1.5">{msg.images.map((image) => <Thumb key={image.id} item={image} mid={mid} sid={sid} />)}</div>}
         {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}

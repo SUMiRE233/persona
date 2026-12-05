@@ -24,6 +24,9 @@ export interface ContextGroupProps extends ContextLinkProps {
   onOpenChange?: (open: boolean) => void;
   /** Controlled details renderer skips the default lazy ContextDetails chunk. */
   renderDetails?: (contexts: Context[]) => ReactNode;
+  /** The row's side: "end" under a user's bubble (the default), "start" in a left-aligned block (a relayed message),
+   *  where it stays put as it opens. */
+  align?: "start" | "end";
 }
 
 export function contextLabel(c: Context): string {
@@ -36,7 +39,7 @@ export function contextSummary(cs: Context[]): string {
   return t("chat-contextgroup.summary_many", { count: cs.length });
 }
 
-export function ContextGroup({ contexts, open: controlledOpen, onOpenChange, renderDetails, ...linkProps }: ContextGroupProps) {
+export function ContextGroup({ contexts, open: controlledOpen, onOpenChange, renderDetails, align = "end", ...linkProps }: ContextGroupProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const one = contexts.length === 1;
@@ -46,7 +49,7 @@ export function ContextGroup({ contexts, open: controlledOpen, onOpenChange, ren
     onOpenChange?.(next);
   };
   return (
-    <div className={cx("flex max-w-full flex-col items-end", open && "w-[min(100%,560px)]")}>
+    <div className={cx("flex max-w-full flex-col", align === "start" ? "items-start" : "items-end", open && "w-[min(100%,560px)]")}>
       <DisclosureHeader open={open} onToggle={toggle} chevron="end" chevronSize={13}
         className="flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 py-1 text-[12px] whitespace-nowrap text-ink-3 transition-colors duration-100 hover:bg-hover-2 hover:text-ink-2">
         <Icon name={one ? CONTEXT_ICONS[contexts[0].kind] ?? "quote" : "layers"} size={13} className="shrink-0" />
