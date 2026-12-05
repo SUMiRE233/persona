@@ -143,6 +143,8 @@ extension ExtensionAlertCategory {
     /// mutate; keying `ForEach` on the whole value with `id: \.self` would remove and re-insert the row on every
     /// toggle, losing the Toggle's own animation and VoiceOver focus (docs/apple/performance.md P6).
     var rowKey: String {
-        "\(extension.rawValue)/\(id.rawValue)"
+        // `extension` is a reserved keyword and the wire property is declared with backticks; escape it here so it
+        // is a valid bare expression inside the interpolation (a `category.extension` member access needs no escape).
+        "\(`extension`.rawValue)/\(id.rawValue)"
     }
 }
