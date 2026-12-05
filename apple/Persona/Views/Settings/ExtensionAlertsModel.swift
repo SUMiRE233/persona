@@ -64,6 +64,22 @@ import PersonaWire
         category.canDisable && deps.fullCredentials() && !isChanging(category)
     }
 
+    /// The row's secondary line. The extension's display name (server-localized in the request language) is always
+    /// present; when the switch is dimmed for a stable, plain-language reason the localized reason is appended after
+    /// a middle dot, matching the web (#23142) and Android (#23289) rows. A server-required category
+    /// (`can_disable=false`, for example a nearly-full storage alert) says it cannot be turned off; a row whose own
+    /// PUT is in flight carries the shared Saving word.
+    func rowDetail(_ category: ExtensionAlertCategory) -> String {
+        let name = category.extensionName
+        if !category.canDisable {
+            return "\(name) · \(String(localized: "This alert is required and can't be turned off"))"
+        }
+        if isChanging(category) {
+            return "\(name) · \(String(localized: "Saving…"))"
+        }
+        return name
+    }
+
     /// Loads the categories once per page appearance. Fetches only behind the feature gate; a 404 or any read failure
     /// leaves the list empty so the section hides rather than showing an error row (the gate means a current hub).
     func load() async {
@@ -117,6 +133,16 @@ import PersonaWire
     }
 
     private static func key(_ category: ExtensionAlertCategory) -> String {
-        "\(category.extension.rawValue)/\(category.id.rawValue)"
+        category.rowKey
+    }
+}
+
+extension ExtensionAlertCategory {
+    /// Stable row identity: the declaring extension id plus the category id (the model's in-flight key). The wire
+    /// struct's synthesized `Hashable` also includes `enabled`, which the optimistic toggle and the failure rollback
+    /// mutate; keying `ForEach` on the whole value with `id: \.self` would remove and re-insert the row on every
+    /// toggle, losing the Toggle's own animation and VoiceOver focus (docs/apple/performance.md P6).
+    var rowKey: String {
+        "\(extension.rawValue)/\(id.rawValue)"
     }
 }

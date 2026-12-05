@@ -138,4 +138,40 @@ struct ExtensionAlertsModelTests {
         #expect(hub.sent("PUT", Self.putPath).isEmpty)
         #expect(model.isOn(required) == true)
     }
+
+    @Test func requiredCategoryDetailExplainsWhyItIsLockedInZhHans() async throws {
+        let hub = FakeHub()
+        hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
+        let api = client(hub)
+        let model = makeModel(api: api)
+        await model.load()
+        let medication = try #require(model.categories.first { $0.id.rawValue == "medication" })
+        #expect(medication.canDisable == false, "the medication fixture is the server-required category")
+
+        let detail = model.rowDetail(medication)
+        // PersonaTests run in zh-Hans; the reason is the cross-client wording shared with web (#23142) and
+        // Android (#23289): "这类提醒为必需项，无法关闭".
+        #expect(detail.contains("Health reminders"), "the extension name stays on the secondary line")
+        #expect(detail.contains(" · "), "name and reason are joined by the row subtitle separator")
+        #expect(detail.contains("这类提醒为必需项，无法关闭"))
+    }
+
+    @Test func rowKeyStaysStableAcrossTheOptimisticToggle() async throws {
+        let hub = FakeHub()
+        hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
+        hub.on("PUT", Self.putPath) { _ in Data(Self.detailJSON.utf8) }
+        let api = client(hub)
+        let model = makeModel(api: api)
+        await model.load()
+        let hydration = try #require(model.categories.first { $0.id.rawValue == "hydration" })
+        let keyBefore = hydration.rowKey
+        #expect(keyBefore == "health-reminders/hydration", "the key is extension id plus category id")
+
+        await model.set(hydration, on: false)
+
+        let updated = try #require(model.categories.first { $0.id.rawValue == "hydration" })
+        #expect(updated.rowKey == keyBefore,
+                "the ForEach identity must not change when the mutable enabled flag flips (performance P6)")
+        #expect(model.isOn(updated) == false)
+    }
 }

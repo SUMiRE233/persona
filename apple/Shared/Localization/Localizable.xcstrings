@@ -225738,6 +225738,29 @@
         }
       }
     },
+    "This alert is required and can't be turned off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This alert is required and can't be turned off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这类提醒为必需项，无法关闭"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この通知は必須のためオフにできません"
+          }
+        }
+      }
+    },
     "This and all future occurrences": {
       "extractionState": "manual",
       "localizations": {
