@@ -25741,13 +25741,19 @@ def speech_setup_route(handler, p, method, req):
     """MOCK_VOLC: the hub's speech setup (#23457) and its meetings button (volc_mock.py)."""
     pl = PLUGINS.get(volc_mock.EXT)
     calls = any(x.get("kind") == "voice" and x.get("enabled") and x.get("status") == "running" for x in PLUGINS.values())
+    voice = next((x for x in PLUGINS.values() if x.get("kind") == "voice"), None)
     if p == "/api/v1/extensions/-/speech-setup/meetings" and method == "POST" and pl is not None:
         failed = volc_mock.setup_meetings(pl, ASSISTANT_CONFIG, str(req.get("key") or ""))
         if failed:
             handler.send_json({"error": failed[0], "code": failed[1]}, 400); return True
+    elif p == "/api/v1/extensions/-/speech-setup/calls" and method == "POST" and pl is not None:
+        failed = volc_mock.setup_calls(pl, voice, str(req.get("key") or ""))
+        if failed:
+            handler.send_json({"error": failed[0], "code": failed[1]}, 400); return True
+        calls = True
     elif p != "/api/v1/extensions/-/speech-setup" or method != "GET":
         handler.send_json({"error": "not found", "code": "not_found"}, 404); return True
-    handler.send_json(volc_mock.speech_setup(pl, ASSISTANT_CONFIG, transcription_ready(), calls)); return True
+    handler.send_json(volc_mock.speech_setup(pl, ASSISTANT_CONFIG, transcription_ready(), calls, voice)); return True
 
 
 def system_route(handler, p, req):
