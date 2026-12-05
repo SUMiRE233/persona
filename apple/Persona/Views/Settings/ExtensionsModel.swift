@@ -840,8 +840,8 @@ enum ExtensionScheduleText {
         // Build the style through the initializer so the zone/locale override is the format's own, not the
         // `timeZone(_:)` component-style builder (which takes a `Symbol.TimeZone`).
         let style = sameDay
-            ? Date.FormatStyle(date: nil, time: .shortened, locale: locale, timeZone: timeZone, calendar: calendar)
-            : Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone, calendar: calendar)
+            ? Date.FormatStyle(date: nil, time: .shortened, locale: locale, calendar: calendar, timeZone: timeZone)
+            : Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, calendar: calendar, timeZone: timeZone)
         return date.formatted(style)
     }
 
