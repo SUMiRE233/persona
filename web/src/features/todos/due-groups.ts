@@ -56,7 +56,7 @@ export function useDueBoundary(boundary: string | undefined, refresh: () => void
         }
         refresh();
         if (++tries < DUE_BOUNDARY_TRIES) arm();
-      }, wait > 0 ? Math.min(wait + DUE_BOUNDARY_GRACE_MS, DUE_BOUNDARY_STEP_MS) : DUE_BOUNDARY_RETRY_MS);
+      }, wait <= 0 ? DUE_BOUNDARY_RETRY_MS : wait > DUE_BOUNDARY_STEP_MS ? DUE_BOUNDARY_STEP_MS : wait + DUE_BOUNDARY_GRACE_MS);
     };
     arm();
     return () => clearTimeout(timer);
