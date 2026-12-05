@@ -803,9 +803,10 @@ enum ExtensionText {
 }
 
 /// The second line of one Automatic runs row on an extension's page (#13402, design sections 8 and 14). The server
-/// writes the rule words and the newest run's status words in the request language and computes `state`; this only
-/// composes those server values with the localized Next/Off/Held labels and formats the RFC 3339 next-run instant in
-/// the owner's zone. Clients never derive state or status words.
+/// writes the rule words, the next-run phrase (`next_text`, T13402-10b) and the newest run's status words in the
+/// request language and computes `state`; this only composes those server values with the localized Off/Held labels
+/// and, for older hubs that omit `next_text`, formats the RFC 3339 next-run instant in the device zone with an
+/// explicit GMT offset label. Clients never derive the owner's time zone or any state/status words.
 enum ExtensionScheduleText {
     /// The row's composed secondary line: rule words · Next/Off/Held · Last status, joined with the app's middle dot.
     static func secondaryLine(_ schedule: ExtensionScheduleView,
@@ -819,9 +820,8 @@ enum ExtensionScheduleText {
         case .held:
             parts.append(String(localized: "Waiting until the extension can run [Extensions Model 0441c1]"))
         case .on, .unknown:
-            if let nextRun = schedule.nextRun,
-               let next = nextRunText(nextRun, now: now, timeZone: timeZone, locale: locale) {
-                parts.append(String(localized: "Next: \(next)"))
+            if let next = nextComponent(schedule, now: now, timeZone: timeZone, locale: locale) {
+                parts.append(next)
             }
         }
         if let status = schedule.lastRun?.statusText?.trimmingCharacters(in: .whitespaces), !status.isEmpty {
@@ -830,8 +830,36 @@ enum ExtensionScheduleText {
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// Formats a `next_run` RFC 3339 instant for the row: the time when it is the same day as `now` in `timeZone`,
-    /// otherwise the abbreviated month, day and time. Nil when the string is not a parseable RFC 3339 date.
+    /// The complete Next component of the row.
+    ///
+    /// When the hub sends `next_text` (T13402-10b) it is one server-worded phrase in the request language built
+    /// from the owner's configured time zone — the same zone the scheduler matches cron rules in — and it already
+    /// carries the localized "Next" wrapper and an explicit GMT offset label (for example `Next: Mon, Dec 7, 07:00
+    /// GMT+8`). It is shown verbatim; the client must not reformat `next_run` in the device zone, which could
+    /// disagree with the server-worded rule when the device is elsewhere. Older hubs omit `next_text`: fall back to
+    /// formatting `next_run` in the device zone and append `zoneLabel`, so the zone is stated explicitly rather
+    /// than left implicit.
+    static func nextComponent(_ schedule: ExtensionScheduleView,
+                              now: Date = .now,
+                              timeZone: TimeZone = .current,
+                              locale: Locale = .current) -> String? {
+        if let serverText = schedule.nextText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !serverText.isEmpty {
+            return serverText
+        }
+        guard let iso = schedule.nextRun,
+              let wall = nextRunText(iso, now: now, timeZone: timeZone, locale: locale),
+              let date = parse(iso) else {
+            return nil
+        }
+        // Compose the argument first so the localized literal keeps the single-interpolation key `Next: %@`; the
+        // zone label rides inside the argument, mirroring the server template `Next: {when} {zone}`.
+        let timed = "\(wall) \(zoneLabel(timeZone, at: date))"
+        return String(localized: "Next: \(timed)")
+    }
+
+    /// Formats a `next_run` RFC 3339 instant for the older-hub fallback: the time when it is the same day as `now`
+    /// in `timeZone`, otherwise the abbreviated month, day and time. Nil when the string is not a parseable RFC 3339 date.
     static func nextRunText(_ iso: String, now: Date, timeZone: TimeZone, locale: Locale) -> String? {
         guard let date = parse(iso) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
@@ -843,6 +871,18 @@ enum ExtensionScheduleText {
             ? Date.FormatStyle(date: nil, time: .shortened, locale: locale, calendar: calendar, timeZone: timeZone)
             : Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, calendar: calendar, timeZone: timeZone)
         return date.formatted(style)
+    }
+
+    /// Explicit, locale-independent UTC offset label for the older-hub fallback, shaped like the server's
+    /// `scheduleZoneLabel`: `GMT+0`, `GMT+8`, `GMT-5` or `GMT+5:30`. The offset is read at the instant so a DST
+    /// transition carries the offset actually in effect for the next run.
+    static func zoneLabel(_ timeZone: TimeZone, at date: Date) -> String {
+        let seconds = timeZone.secondsFromGMT(for: date)
+        let sign = seconds < 0 ? "-" : "+"
+        let absolute = abs(seconds)
+        let hours = absolute / 3_600
+        let minutes = (absolute % 3_600) / 60
+        return minutes == 0 ? "GMT\(sign)\(hours)" : "GMT\(sign)\(hours):\(minutes)"
     }
 
     /// Parses the RFC 3339 strings the wire carries (whole seconds, or fractional seconds).

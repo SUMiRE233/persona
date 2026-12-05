@@ -3596,12 +3596,19 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   **Automatic runs** section (`ExtensionsViews.schedules(_:)`) immediately after **Provides** when the details carry
   `schedules: [ExtensionScheduleView]` (`HubExtensionDetail.schedules`, generated PersonaWire `ExtensionSchedulesWire`); an
   older hub or an extension with no jobs omits the field and the section stays hidden. Each row shows the translated job
-  title on the first line and, on the second, the server's `rule_text` verbatim, then `Next: <time>` from `next_run`
-  formatted in the owner's zone (time when it is today, otherwise month/day and time), the state word `Off` / the held
-  sentence when `state` is `off` / `held` (the server computes state; the client never does), and `Last: <status_text>`
-  from the newest run. The composed line is the pure `ExtensionScheduleText.secondaryLine` in `ExtensionsModel.swift`,
-  tested against every case of `spec/fixtures/extension-schedules/views.json` in `ExtensionSchedulesTextTests` (the suite
-  runs in zh-Hans and asserts the Chinese Off / Held / Next / Last words). The per-job on/off switch remains the existing
+  title on the first line and, on the second, the server's `rule_text` verbatim, then the Next component, the state word
+  `Off` / the held sentence when `state` is `off` / `held` (the server computes state; the client never does), and
+  `Last: <status_text>` from the newest run. The Next component is the server-worded `next_text` (T13402-10b) whenever the
+  hub sends it: one phrase in the request language built in the owner's configured time zone — the same zone the scheduler
+  matches the cron rule in — carrying an explicit GMT offset label (for example `Next: Mon, Dec 7, 07:00 GMT+8`); the app
+  shows it verbatim and never derives the owner's zone, so the rule and the next run cannot disagree when the device is
+  elsewhere. Only an older hub that omits `next_text` falls back to formatting `next_run` in the device zone and appending
+  the same locale-independent offset label (`ExtensionScheduleText.zoneLabel`, shaped like the server's `GMT+8` / `GMT-5` /
+  `GMT+5:30`), so the fallback zone is stated explicitly. The composed line is the pure
+  `ExtensionScheduleText.secondaryLine` / `nextComponent` in `ExtensionsModel.swift`, tested against every case of
+  `spec/fixtures/extension-schedules/views.json` and by dedicated `next_text`-verbatim, older-hub device-zone fallback,
+  blank-`next_text` and offset-label cases in `ExtensionSchedulesTextTests` (the suite runs in zh-Hans and asserts the
+  Chinese Off / Held / Next / Last words). The per-job on/off switch remains the existing
   `schedules/<id>` contribution switch in the Provides list above; the section footer says the jobs run on the hub machine
   and to stop one there. The new point labels `Automatic run` and `Alert` are added to `ExtensionText.point` so the
   Provides rows name the `schedules` and `notification_categories` points instead of showing their raw ids. The PersonaWire

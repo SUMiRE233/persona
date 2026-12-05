@@ -641,8 +641,10 @@ struct ExtensionDetailView: View {
 
     /// Automatic runs (#13402, design section 8): one row per declared job from the server's `schedules[]`, after the
     /// Provides list whose per-job contribution switch is the job's on/off switch. The row draws only server values:
-    /// the translated title, the server rule words, the formatted next run and the localized last-run status, plus
-    /// the off/held state words. Nothing is drawn on an older hub or when the extension has no jobs.
+    /// the translated title, the server rule words, the server-worded `next_text` (owner zone and language, shown
+    /// verbatim; the device-zone `next_run` fallback with an explicit zone label is used only for older hubs), and the
+    /// localized last-run status, plus the off/held state words. Nothing is drawn on an older hub without schedules
+    /// or when the extension has no jobs.
     @ViewBuilder private func schedules(_ d: HubExtensionDetail) -> some View {
         if let schedules = d.schedules, !schedules.isEmpty {
             Section {

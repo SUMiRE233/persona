@@ -121,4 +121,97 @@ struct ExtensionSchedulesTextTests {
         let garbage = ExtensionScheduleText.nextRunText("garbage", now: Self.now, timeZone: Self.utc, locale: Self.zh)
         #expect(garbage == nil)
     }
+
+    // MARK: - Server-worded next_text (T13402-10b) vs the older-hub device-zone fallback
+
+    @Test func wireDecodesTheServerNextText() throws {
+        let json = """
+        {
+          "id": "job-1",
+          "title": "Weekday digest",
+          "rule_text": "Weekdays at 07:00",
+          "state": "on",
+          "next_run": "2026-12-07T07:00:00Z",
+          "next_text": "Next: Mon, Dec 7, 07:00 GMT+8"
+        }
+        """.data(using: .utf8)!
+        let view = try JSON.decoder.decode(ExtensionScheduleView.self, from: json)
+        #expect(view.nextText == "Next: Mon, Dec 7, 07:00 GMT+8")
+        #expect(view.nextRun == "2026-12-07T07:00:00Z")
+        #expect(ExtensionScheduleText.secondaryLine(view).contains("Next: Mon, Dec 7, 07:00 GMT+8"))
+    }
+
+    @Test func serverNextTextIsShownVerbatimAndWinsOverDeviceZoneFormatting() {
+        // The hub words the whole Next phrase in the owner zone and request language, including the GMT offset.
+        // A device in another zone must not reformat next_run or append its own fallback label.
+        let serverPhrase = "Next: Mon, Dec 7, 07:00 GMT+8"
+        let schedule = ExtensionScheduleView(
+            title: "Weekday digest",
+            ruleText: "Weekdays at 07:00",
+            state: .on,
+            nextRun: "2026-12-07T07:00:00Z",
+            nextText: serverPhrase,
+            lastRun: ExtensionScheduleRun(statusText: "Done"))
+        let newYork = TimeZone(identifier: "America/New_York")!
+        let component = ExtensionScheduleText.nextComponent(
+            schedule, now: Self.now, timeZone: newYork, locale: Locale(identifier: "en_US"))
+        #expect(component == serverPhrase, "the server phrase is the whole Next component: \(component ?? "nil")")
+
+        let line = ExtensionScheduleText.secondaryLine(
+            schedule, now: Self.now, timeZone: newYork, locale: Locale(identifier: "en_US"))
+        #expect(line.contains(serverPhrase), "the server phrase rides the secondary line verbatim: \(line)")
+        #expect(line.contains("Weekdays at 07:00"))
+        #expect(line.contains("上次：Done"), "the last-run status still uses the localized Last wrapper in the zh-Hans test host")
+        #expect(!line.contains("GMT-5"), "the device-zone fallback label must not be added when next_text is present")
+    }
+
+    @Test func olderHubWithoutNextTextFallsBackToDeviceZoneWithExplicitLabel() {
+        // Older hubs send only next_run. The fallback formats the instant in the device zone and states the offset
+        // explicitly, so the zone is never implicit. 2026-12-04T08:00Z is 03:00 EST in New York (GMT-5).
+        let schedule = ExtensionScheduleView(
+            title: "Hourly",
+            ruleText: "Every hour",
+            state: .on,
+            nextRun: "2026-12-04T08:00:00Z",
+            nextText: nil)
+        let newYork = TimeZone(identifier: "America/New_York")!
+        let nowInNewYorkDay = ExtensionScheduleText.parse("2026-12-04T07:00:00Z")! // 02:00 EST, same calendar day
+        let component = ExtensionScheduleText.nextComponent(
+            schedule, now: nowInNewYorkDay, timeZone: newYork, locale: Locale(identifier: "en_US"))
+        #expect(component != nil)
+        #expect(component?.contains("3:00") == true, "08:00 UTC is 03:00 in New York: \(component ?? "nil")")
+        #expect(component?.contains("GMT-5") == true, "the fallback labels the device zone explicitly: \(component ?? "nil")")
+        #expect((component?.contains("Next:") ?? false) || (component?.contains("下次：") ?? false))
+
+        let line = ExtensionScheduleText.secondaryLine(
+            schedule, now: nowInNewYorkDay, timeZone: newYork, locale: Locale(identifier: "en_US"))
+        #expect(line.hasPrefix("Every hour ·"), "rule words stay first: \(line)")
+        #expect(line.contains("GMT-5"))
+        #expect(!line.contains("GMT+0"), "the UTC instant must be shown in the device zone, not UTC")
+    }
+
+    @Test func blankServerNextTextFallsBackToNextRun() {
+        let schedule = ExtensionScheduleView(
+            ruleText: "Every 30 minutes",
+            state: .on,
+            nextRun: "2026-12-04T08:00:00Z",
+            nextText: "   \n")
+        let component = ExtensionScheduleText.nextComponent(
+            schedule, now: Self.now, timeZone: Self.utc, locale: Self.zh)
+        #expect(component?.contains("GMT+0") == true, "whitespace-only next_text is treated as absent: \(component ?? "nil")")
+        #expect(component?.contains("下次：") == true)
+    }
+
+    @Test func zoneLabelMatchesTheServerOffsetShapeAcrossDSTAndHalfHours() {
+        let utc = TimeZone(identifier: "UTC")!
+        let newYork = TimeZone(identifier: "America/New_York")!
+        let kolkata = TimeZone(identifier: "Asia/Kolkata")!
+        let winter = ExtensionScheduleText.parse("2026-12-04T08:00:00Z")! // EST, UTC-5
+        let summer = ExtensionScheduleText.parse("2026-07-04T12:00:00Z")! // EDT, UTC-4
+        let kolkataInstant = ExtensionScheduleText.parse("2026-12-04T08:00:00Z")! // IST, UTC+5:30
+        #expect(ExtensionScheduleText.zoneLabel(utc, at: winter) == "GMT+0")
+        #expect(ExtensionScheduleText.zoneLabel(newYork, at: winter) == "GMT-5")
+        #expect(ExtensionScheduleText.zoneLabel(newYork, at: summer) == "GMT-4")
+        #expect(ExtensionScheduleText.zoneLabel(kolkata, at: kolkataInstant) == "GMT+5:30")
+    }
 }
