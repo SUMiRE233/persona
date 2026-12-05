@@ -80,7 +80,7 @@ import PersonaWire
             error = nil
         } catch {
             if !error.isCancellation {
-                error = error.shown ?? error.localizedDescription
+                self.error = error.shown ?? error.localizedDescription
             }
         }
     }
@@ -108,7 +108,7 @@ import PersonaWire
             if let rollback = categories.firstIndex(where: { Self.same($0, category) }) {
                 categories[rollback].enabled = before
             }
-            error = String(localized: "Couldn't change this alert: \(error.shown ?? error.localizedDescription)")
+            self.error = String(localized: "Couldn't change this alert: \(error.shown ?? error.localizedDescription)")
         }
     }
 

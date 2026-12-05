@@ -32,6 +32,11 @@ struct ExtensionAlertsModelTests {
         ExtensionAlertsModel(deps: .init(api: { api }, features: { features }, fullCredentials: fullCredentials))
     }
 
+    private func jsonBody(_ request: LocalRequest?) throws -> [String: Any] {
+        let data = try #require(request?.body)
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
     @Test func hiddenWithoutTheFeatureAndFetchesNothing() async {
         let hub = FakeHub()
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
@@ -96,7 +101,7 @@ struct ExtensionAlertsModelTests {
         #expect(model.isOn(hydration) == false, "the row shows the new state at once")
         #expect(model.error == nil)
         let sent = try #require(hub.sent("PUT", Self.putPath).first)
-        let body = try #require(JSONSerialization.jsonObject(with: sent.body ?? Data()) as? [String: Any])
+        let body = try jsonBody(sent)
         #expect(body["enabled"] as? Bool == false)
         #expect(hub.sent("PUT", Self.putPath).count == 1)
     }
