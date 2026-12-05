@@ -393,6 +393,10 @@ nonisolated struct HubExtensionDetail: Decodable, Hashable, Sendable {
     /// The field (format machine) that picks the computers its program runs on; their rows say how it is there.
     var nodeMachines: String?
     var contributions: [ExtensionContributionSwitch]?
+    /// The extension's declared scheduled jobs with server words and state (#13402, `ExtensionScheduleView`): one row
+    /// per job of the full manifest, including switched-off ones; omitted when the extension has no jobs or the hub
+    /// is older, so the Automatic runs section stays hidden.
+    var schedules: [ExtensionScheduleView]?
     var depends: [ExtensionDependencyStatus]?
     var extensionPack: [ExtensionPackMember]?
     /// New hubs switch installed members with the pack; absent means an older hub switches only the pack.
@@ -405,7 +409,7 @@ nonisolated struct HubExtensionDetail: Decodable, Hashable, Sendable {
 
     private struct Form: Decodable { var fields: [ExtensionField]? }
     private enum CodingKeys: String, CodingKey {
-        case publisher, homepage, origin, form, config, secrets, permissions, ui, contributions, depends
+        case publisher, homepage, origin, form, config, secrets, permissions, ui, contributions, schedules, depends
         case extensionPack = "extension_pack", packMembersFollow = "pack_members_follow", packOn = "pack_on", packOff = "pack_off"
         case secretUsers = "secret_users", handoffRules = "handoff_rules"
         case previousVersion = "previous_version", readOnly = "read_only", nodeMachines = "node_machines"
@@ -426,6 +430,7 @@ nonisolated struct HubExtensionDetail: Decodable, Hashable, Sendable {
         ui = (try c.decodeIfPresent([ExtensionUIPlace].self, forKey: .ui) ?? []).filter(\.isExtensionPage)
         nodeMachines = try c.decodeIfPresent(String.self, forKey: .nodeMachines)
         contributions = try c.decodeIfPresent([ExtensionContributionSwitch].self, forKey: .contributions)
+        schedules = try c.decodeIfPresent([ExtensionScheduleView].self, forKey: .schedules)
         depends = try c.decodeIfPresent([ExtensionDependencyStatus].self, forKey: .depends)
         extensionPack = try c.decodeIfPresent([ExtensionPackMember].self, forKey: .extensionPack)
         packMembersFollow = try c.decodeIfPresent(Bool.self, forKey: .packMembersFollow)
@@ -692,6 +697,10 @@ enum ExtensionText {
         switch name {
         case "connectors": String(localized: "Connectors")
         case "voice": String(localized: "Voice Chat")
+        // #13402: the two points this plan adds get owner-facing labels in the contribution lists; the server's
+        // schedule/category titles are the row titles, these are the point's name beneath them (design section 14).
+        case "schedules": String(localized: "Automatic run [Extensions Model 2486d7]")
+        case "notification_categories": String(localized: "Alert [Extensions Model 318160]")
         default: name
         }
     }
@@ -791,6 +800,65 @@ enum ExtensionText {
         let attention = list.filter { $0.status == "needs_setup" || isProblem($0) }.count
         return attention > 0 ? String(localized: "\(list.count) · \(attention) need you") : String(localized: "\(list.count) [Chats View cb60bd]")
     }
+}
+
+/// The second line of one Automatic runs row on an extension's page (#13402, design sections 8 and 14). The server
+/// writes the rule words and the newest run's status words in the request language and computes `state`; this only
+/// composes those server values with the localized Next/Off/Held labels and formats the RFC 3339 next-run instant in
+/// the owner's zone. Clients never derive state or status words.
+enum ExtensionScheduleText {
+    /// The row's composed secondary line: rule words · Next/Off/Held · Last status, joined with the app's middle dot.
+    static func secondaryLine(_ schedule: ExtensionScheduleView,
+                              now: Date = .now,
+                              timeZone: TimeZone = .current,
+                              locale: Locale = .current) -> String {
+        var parts: [String] = [schedule.ruleText]
+        switch schedule.state {
+        case .off:
+            parts.append(String(localized: "Off [Extensions Model 5f2275]"))
+        case .held:
+            parts.append(String(localized: "Waiting until the extension can run [Extensions Model 0441c1]"))
+        case .on, .unknown:
+            if let nextRun = schedule.nextRun,
+               let next = nextRunText(nextRun, now: now, timeZone: timeZone, locale: locale) {
+                parts.append(String(localized: "Next: \(next)"))
+            }
+        }
+        if let status = schedule.lastRun?.statusText?.trimmingCharacters(in: .whitespaces), !status.isEmpty {
+            parts.append(String(localized: "Last: \(status)"))
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Formats a `next_run` RFC 3339 instant for the row: the time when it is the same day as `now` in `timeZone`,
+    /// otherwise the abbreviated month, day and time. Nil when the string is not a parseable RFC 3339 date.
+    static func nextRunText(_ iso: String, now: Date, timeZone: TimeZone, locale: Locale) -> String? {
+        guard let date = parse(iso) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let sameDay = calendar.isDate(date, inSameDayAs: now)
+        let style: Date.FormatStyle = sameDay
+            ? .dateTime.hour().minute().locale(locale).timeZone(timeZone)
+            : .dateTime.month(.abbreviated).day().hour().minute().locale(locale).timeZone(timeZone)
+        return date.formatted(style)
+    }
+
+    /// Parses the RFC 3339 strings the wire carries (whole seconds, or fractional seconds).
+    static func parse(_ iso: String) -> Date? {
+        iso8601.date(from: iso) ?? iso8601Fractional.date(from: iso)
+    }
+
+    nonisolated(unsafe) private static let iso8601: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let iso8601Fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 }
 
 /// Settings › Extensions: only the current assistant's installed extensions.
