@@ -837,9 +837,11 @@ enum ExtensionScheduleText {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let sameDay = calendar.isDate(date, inSameDayAs: now)
-        let style: Date.FormatStyle = sameDay
-            ? .dateTime.hour().minute().locale(locale).timeZone(timeZone)
-            : .dateTime.month(.abbreviated).day().hour().minute().locale(locale).timeZone(timeZone)
+        // Build the style through the initializer so the zone/locale override is the format's own, not the
+        // `timeZone(_:)` component-style builder (which takes a `Symbol.TimeZone`).
+        let style = sameDay
+            ? Date.FormatStyle(date: nil, time: .shortened, locale: locale, timeZone: timeZone, calendar: calendar)
+            : Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: timeZone, calendar: calendar)
         return date.formatted(style)
     }
 
