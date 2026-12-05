@@ -149,8 +149,8 @@ struct ExtensionAlertsModelTests {
         #expect(medication.canDisable == false, "the medication fixture is the server-required category")
 
         let detail = model.rowDetail(medication)
-        // PersonaTests run in zh-Hans; the reason is the cross-client wording shared with web (#23142) and
-        // Android (#23289): "这类提醒为必需项，无法关闭".
+        // PersonaTests run in zh-Hans; the asserted substring is the shipped zh-Hans required-alert reason,
+        // worded identically to web #23142 and Android #23289.
         #expect(detail.contains("Health reminders"), "the extension name stays on the secondary line")
         #expect(detail.contains(" · "), "name and reason are joined by the row subtitle separator")
         #expect(detail.contains("这类提醒为必需项，无法关闭"))
