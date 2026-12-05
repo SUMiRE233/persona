@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/todo/duegroups"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -776,6 +777,7 @@ func (s *Service) insertTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return Todo{}, err
 	}
+	row = lifecycle.CreationDefaults(ctx, s.store(), row, row.LifecycleProtected)
 	var out Todo
 	var err error
 	if row.PartOf != "" || len(row.After) > 0 {
@@ -860,6 +862,7 @@ func (s *Service) putNewTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 	if err := db.ValidateTodoItemType(row.ItemType); err != nil {
 		return Todo{}, err
 	}
+	row = lifecycle.CreationDefaults(ctx, s.store(), row, row.LifecycleProtected) // shared insert chokepoint; no-op when review_at already set
 	s.setCreatedDirection(ctx, &row)
 	if len(bindings) > 0 && bindings[0] != nil {
 		st, ok := s.store().(todoRepositoryStore)

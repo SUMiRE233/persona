@@ -570,6 +570,8 @@
                   "asked_at": "2026-10-05T10:00:00Z",
                   "recommend": "Proceed",
                   "question": "Release today?",
+                  "outside": {"kind": "extension", "name": "Nightly checks"},
+                  "stands": "The release notes are ready.",
                   "options": [
                     {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
                     {"label": "Hold", "leads_to": "Review tomorrow"}
@@ -691,6 +693,8 @@
                     "asked_at": "2026-10-05T10:00:00Z",
                     "recommend": "Proceed",
                     "question": "Release today?",
+                    "outside": {"kind": "extension", "name": "Nightly checks"},
+                    "stands": "The release notes are ready.",
                     "options": [
                       {
                         "id": "opt_proceed",
@@ -889,6 +893,8 @@
                 "asked_at": "2026-10-05T10:00:00Z",
                 "recommend": "Proceed",
                 "question": "Release today?",
+                "outside": {"kind": "extension", "name": "Nightly checks"},
+                "stands": "The release notes are ready.",
                 "options": [
                   {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
                   {"label": "Hold", "leads_to": "Review tomorrow"}
@@ -1051,6 +1057,8 @@
                   "asked_at": "2026-10-05T10:00:00Z",
                   "recommend": "Proceed",
                   "question": "Release today?",
+                  "outside": {"kind": "extension", "name": "Nightly checks"},
+                  "stands": "The release notes are ready.",
                   "options": [
                     {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
                     {"label": "Hold", "leads_to": "Review tomorrow"}
