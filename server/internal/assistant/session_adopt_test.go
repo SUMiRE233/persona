@@ -189,9 +189,6 @@ func newFailTodoLoadStore() *failTodoLoadStore {
 	return &failTodoLoadStore{profileTaskStore: &profileTaskStore{
 		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]db.TaskPlanRow{}}}
 }
-func (st *failTodoLoadStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
-	return nil, errors.New("the todo book is unavailable")
-}
 func (st *failTodoLoadStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
 	if st.block != nil {
 		select {
