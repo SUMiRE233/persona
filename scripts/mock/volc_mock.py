@@ -191,7 +191,7 @@ def setup_calls(pl, voice, key):
         if why:
             return why, "check_failed"
     if voice is not None:
-        voice["enabled"], voice["status"], voice["needs_setup"] = True, "running", None
+        voice["enabled"] = True
     return None
 
 
