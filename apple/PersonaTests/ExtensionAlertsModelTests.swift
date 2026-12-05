@@ -27,8 +27,8 @@ struct ExtensionAlertsModelTests {
         return api
     }
 
-    private func model(api: APIClient, features: Set<String> = ["extension_notify_categories"],
-                       fullCredentials: @escaping () -> Bool = { true }) -> ExtensionAlertsModel {
+    private func makeModel(api: APIClient, features: Set<String> = ["extension_notify_categories"],
+                           fullCredentials: @escaping () -> Bool = { true }) -> ExtensionAlertsModel {
         ExtensionAlertsModel(deps: .init(api: { api }, features: { features }, fullCredentials: fullCredentials))
     }
 
@@ -41,7 +41,7 @@ struct ExtensionAlertsModelTests {
         let hub = FakeHub()
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
         let api = client(hub)
-        let model = model(api: api, features: [])
+        let model = makeModel(api: api, features: [])
 
         await model.load()
 
@@ -55,7 +55,7 @@ struct ExtensionAlertsModelTests {
         let hub = FakeHub()
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
         let api = client(hub)
-        let model = model(api: api)
+        let model = makeModel(api: api)
 
         await model.load()
 
@@ -67,7 +67,7 @@ struct ExtensionAlertsModelTests {
         #expect(model.canToggle(required) == false, "a category the product requires has no switch")
         #expect(model.canToggle(optional) == true)
 
-        let limited = model(api: api, fullCredentials: { false })
+        let limited = makeModel(api: api, fullCredentials: { false })
         await limited.load()
         let limitedOptional = try #require(limited.categories.first { $0.id.rawValue == "hydration" })
         #expect(limited.canToggle(limitedOptional) == false, "devices without full credentials see the switch disabled")
@@ -81,7 +81,7 @@ struct ExtensionAlertsModelTests {
         let answer = try await api.extensionAlertCategories()
         #expect(answer == nil)
 
-        let model = model(api: api)
+        let model = makeModel(api: api)
         await model.load()
         #expect(!model.showsSection && model.categories.isEmpty)
     }
@@ -91,7 +91,7 @@ struct ExtensionAlertsModelTests {
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
         hub.on("PUT", Self.putPath) { _ in Data(Self.detailJSON.utf8) }
         let api = client(hub)
-        let model = model(api: api)
+        let model = makeModel(api: api)
         await model.load()
         let hydration = try #require(model.categories.first { $0.id.rawValue == "hydration" })
         #expect(model.isOn(hydration) == true)
@@ -111,7 +111,7 @@ struct ExtensionAlertsModelTests {
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
         hub.on("PUT", Self.putPath) { _ in throw APIError(status: 500, message: "down") }
         let api = client(hub)
-        let model = model(api: api)
+        let model = makeModel(api: api)
         await model.load()
         let category = try #require(model.categories.first { $0.id.rawValue == "hydration" })
 
@@ -129,7 +129,7 @@ struct ExtensionAlertsModelTests {
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
         hub.on("PUT", Self.putPath) { _ in Data(Self.detailJSON.utf8) }
         let api = client(hub)
-        let model = model(api: api)
+        let model = makeModel(api: api)
         await model.load()
         let required = try #require(model.categories.first { $0.id.rawValue == "medication" })
 
