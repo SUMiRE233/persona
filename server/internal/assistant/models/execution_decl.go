@@ -395,16 +395,7 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 				// unchanged). Fold the recent start failure into unhealthy pairs so the catalog projection
 				// (ProjectCatalog) and pair selection (selectBestPair) skip it and a2a_send falls back to a healthy
 				// same-machine combination; the explicit-dead-combo refusal and alternatives use the same set.
-				if rec.ChannelKind == proto.ChannelNative && rec.Source == HealthSourceStart && rec.Channel != "" &&
-					!rec.SignedOut(now) && !rec.CheckedAt.IsZero() && now.Sub(rec.CheckedAt) < HealthSignedOutTrust {
-					rt, ch := d.unhealthyPairOf(rec)
-					if ch != "" {
-						if d.unhealthyPairs == nil {
-							d.unhealthyPairs = map[string][][2]string{}
-						}
-						d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, ch})
-					}
-				}
+				foldNativeStartAuthFailure(&d, rec, now)
 				continue
 			}
 			if !rec.Failing() || rec.Machine == "" {
@@ -473,6 +464,27 @@ func (d ExecDecl) catalog(machine string) proto.ExecutionCatalog {
 		out.Aliases = append(out.Aliases, proto.LauncherAlias{Launcher: a.Name, Spec: a.Spec})
 	}
 	return out
+}
+
+// foldNativeStartAuthFailure records a recent native START sign-in / auth-refresh failure as an
+// unhealthy (runtime, channel) pair (X6). This drives the catalog projection and pair selection
+// to skip the dead channel and fall back to a healthy combination, while leaving the #24277
+// SignedOut picker contract (explicit sign-in check or coded refusal only) unchanged. Check/session
+// sources, explicitly signed-out records and stale records are not folded here.
+func foldNativeStartAuthFailure(d *ExecDecl, rec LauncherHealth, now time.Time) {
+	if d == nil || rec.State != HealthNotLoggedIn || rec.ChannelKind != proto.ChannelNative ||
+		rec.Source != HealthSourceStart || rec.Channel == "" || rec.SignedOut(now) ||
+		rec.CheckedAt.IsZero() || now.Sub(rec.CheckedAt) >= HealthSignedOutTrust {
+		return
+	}
+	rt, ch := d.unhealthyPairOf(rec)
+	if ch == "" {
+		return
+	}
+	if d.unhealthyPairs == nil {
+		d.unhealthyPairs = map[string][][2]string{}
+	}
+	d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, ch})
 }
 
 // unhealthyPairOf maps one failing LauncherHealth record to the (runtime, channel) pair it affects,
