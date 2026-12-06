@@ -172,7 +172,8 @@ func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, ow
 		},
 		DraftFn: launchadapt.DraftFromTaskPlan, Target: &m, OutAgent: &agent, SpaceDefaults: defs,
 		SkipModelDefaults: defs != nil || t.LauncherDefaultModel, RequireLauncher: t.Pool != "" || params["require_launcher"] == true,
-		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		FailClosedReadonly: true,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})
 	if err != nil {
 		return models.StartAgent{}, err
@@ -541,6 +542,12 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			t.Permission = *t.CallerPermission // a different runtime settles from the caller's value, not an earlier try's mode
 			t.normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
 		}
+	}
+	if t.CallerPermission != nil && strings.TrimSpace(*t.CallerPermission) != "" {
+		// The caller explicitly named this mode (default/plan/acceptEdits/…): keep it through the mode seam so the
+		// allow-all launcher settlement cannot elevate it to bypassPermissions (X3/G20). The receipt and the node
+		// start then report and run the mode the caller actually asked for.
+		t.preservePermission = true
 	}
 	t.Model = resolved.EffectiveModel()
 	configuredMode := resolved.ConfiguredLegacyMode()
@@ -1330,7 +1337,8 @@ func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func
 		},
 		DraftFn: draftFn, Space: space, Keep: keep, Target: tgt, SkipModelDefaults: t.LauncherDefaultModel,
 		RequireLauncher: t.Pool != "", OutAgent: &agent,
-		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		FailClosedReadonly: true,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})
 	if err != nil {
 		return assistantwire.ResolvedLaunchWire{}, pick, models.StartAgent{}, nil, err

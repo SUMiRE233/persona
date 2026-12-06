@@ -1,0 +1,117 @@
+// Package cardreceipt renders the one truthful receipt a dispatched Agent receives when a plan or permission card is
+// denied or otherwise settled: the message names the party that actually settled it — the owner, the conversation that
+// dispatched the Agent, a higher level on the custody chain, or the capability policy that decided before a card
+// existed — in the hub language. The node hook uses the rendered message verbatim; it must never describe a policy
+// denial or a supervisor answer as an owner rejection on the phone.
+//
+// The actor vocabulary is the single source for the child-facing wording shared by the Claude hook paths and any
+// other runtime that surfaces a card resolution as a tool error.
+//
+//persona:layer library
+package cardreceipt
+
+import (
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// Actor is the party that settled a card outcome.
+type Actor string
+
+const (
+	// ActorOwner is the human owner, answering from an app, a channel or the local terminal dialog.
+	ActorOwner Actor = "owner"
+	// ActorDispatcher is the conversation that dispatched the Agent (its direct custody parent / supervisor).
+	ActorDispatcher Actor = "dispatcher"
+	// ActorChain is a supervising conversation above the dispatcher on the custody chain (a space lead or main).
+	ActorChain Actor = "chain"
+	// ActorPolicy is the capability rule that settled the card before it was created (for example a readonly
+	// level denying ExitPlanMode or a write).
+	ActorPolicy Actor = "policy"
+	// ActorDefault is a deadline default or timeout assumption, not a live answer.
+	ActorDefault Actor = "default"
+)
+
+// Kind is the card kind whose denial receipt is rendered.
+type Kind string
+
+const (
+	// KindPlan is an ExitPlanMode plan card.
+	KindPlan Kind = "plan"
+	// KindPermission is a tool permission card.
+	KindPermission Kind = "permission"
+)
+
+// Deny renders the complete tool-error message for a denied plan or permission outcome. feedback is the answerer's
+// note or the policy's instruction; when it is empty the feedback label is omitted. The returned text is plain text
+// for the runtime's hook decision message.
+func Deny(lang i18n.Lang, kind Kind, actor Actor, feedback string) string {
+	prefix := Prefix(lang, kind, actor)
+	feedback = strings.TrimSpace(feedback)
+	if feedback == "" {
+		return prefix
+	}
+	var b strings.Builder
+	b.WriteString(prefix)
+	b.WriteString(i18n.T(lang, "agent-receipts.feedback_label"))
+	b.WriteString(feedback)
+	return b.String()
+}
+
+// Prefix renders only the actor-attributed prefix for a denied outcome, without the feedback note.
+func Prefix(lang i18n.Lang, kind Kind, actor Actor) string {
+	if kind == KindPlan {
+		switch actor {
+		case ActorOwner:
+			return i18n.T(lang, "agent-receipts.plan_prefix_owner")
+		case ActorDispatcher:
+			return i18n.T(lang, "agent-receipts.plan_prefix_dispatcher")
+		case ActorChain:
+			return i18n.T(lang, "agent-receipts.plan_prefix_chain")
+		case ActorPolicy:
+			return i18n.T(lang, "agent-receipts.plan_prefix_policy")
+		default:
+			return i18n.T(lang, "agent-receipts.plan_prefix_default")
+		}
+	}
+	switch actor {
+	case ActorOwner:
+		return i18n.T(lang, "agent-receipts.perm_prefix_owner")
+	case ActorDispatcher:
+		return i18n.T(lang, "agent-receipts.perm_prefix_dispatcher")
+	case ActorChain:
+		return i18n.T(lang, "agent-receipts.perm_prefix_chain")
+	case ActorPolicy:
+		return i18n.T(lang, "agent-receipts.perm_prefix_policy")
+	default:
+		return i18n.T(lang, "agent-receipts.perm_prefix_default")
+	}
+}
+
+// ActorFromAnsweredBy maps proto.Resolution.AnsweredBy plus the hub's custody comparison to a receipt actor.
+// assistantIsDispatcher says the assistant that answered is the Agent's direct dispatching conversation;
+// assistantIsChain says it is a higher custody level. Terminal decisions are the owner's own local action; an empty
+// AnsweredBy is an owner answer from an app or channel.
+func ActorFromAnsweredBy(answeredBy string, assistantIsDispatcher, assistantIsChain bool) Actor {
+	switch answeredBy {
+	case proto.AnsweredByAssistant:
+		switch {
+		case assistantIsDispatcher:
+			return ActorDispatcher
+		case assistantIsChain:
+			return ActorChain
+		default:
+			// An assistant answer whose custody position could not be proven is attributed to the dispatching
+			// supervision side rather than to the owner's phone.
+			return ActorDispatcher
+		}
+	case proto.AnsweredByTerminal:
+		return ActorOwner
+	case proto.AnsweredByDefault, proto.AnsweredByTimeout:
+		return ActorDefault
+	default:
+		return ActorOwner
+	}
+}

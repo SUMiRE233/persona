@@ -150,6 +150,12 @@ type LaunchResolveReq struct {
 	OutAgent      *StartAgent
 
 	SkipModelDefaults, IgnorePresetPermission, AllowUnlistedMachine, AllowUnlistedExplicitLauncher, AllowManagedAgyReadonly, RequireLauncher, LauncherDefaultEffort, SkipPresenceCheck bool
+	// FailClosedReadonly is the unified capability-closure gate for dispatch entries: a readonly intent on a
+	// runtime that cannot enforce it strongly (the prompt-only class, e.g. native/managed Antigravity) is refused
+	// with readonly_unsupported and the machine's enforceable alternatives, instead of being allowed through the
+	// soft prompt-only escape and silently started writable. Strong-enforcing runtimes (Claude plan/sandbox,
+	// Codex sandbox) are unaffected.
+	FailClosedReadonly bool
 }
 
 func (c *Component) modelStartDefaults(ctx context.Context, skipModel bool) assistantwire.LaunchDefaultsInput {
@@ -560,20 +566,27 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	d.Channels = RunnableRuntimes(d.Channels, d.Runtimes)
 	caller := req.Caller
 	caller.Ceiling = cmp.Or(strings.TrimSpace(caller.Ceiling), "full")
-	caller.PromptReadonly = caller.PromptReadonly || hostRuntime
 	hasCompanion := liveKnown && hasCompanionInList(list)
-	if !caller.PromptReadonly && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
-		exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher)
-		a, ok := d.Alias(exp)
-		if strings.TrimSpace(draftIn.Runtime) == "agy" || exp == "agy" || (ok && a.Spec.Runtime == "agy") {
-			if !liveKnown {
-				hasCompanion = c.HasAgyCompanion(ctx, targetMachine)
+	if req.FailClosedReadonly {
+		// Unified fail-closed capability gate (G19): do not grant the prompt-only soft constraint via the host or
+		// the managed-Antigravity companion heuristics. The resolver then refuses a prompt-only readonly pair with
+		// launch.runtime.readonly_unsupported and the alternatives it computed from this machine's catalog.
+		caller.PromptReadonly = false
+	} else {
+		caller.PromptReadonly = caller.PromptReadonly || hostRuntime
+		if !caller.PromptReadonly && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
+			exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher)
+			a, ok := d.Alias(exp)
+			if strings.TrimSpace(draftIn.Runtime) == "agy" || exp == "agy" || (ok && a.Spec.Runtime == "agy") {
+				if !liveKnown {
+					hasCompanion = c.HasAgyCompanion(ctx, targetMachine)
+				}
+				_, managed := c.ManagedNamed(ctx, exp)
+				nonTerminal := managed || slices.ContainsFunc(list, func(l proto.Launcher) bool {
+					return l.Name == exp && !IsTerminalLauncherSource(l.Source, l.Agent)
+				})
+				caller.PromptReadonly = hasCompanion || (req.AllowManagedAgyReadonly && nonTerminal)
 			}
-			_, managed := c.ManagedNamed(ctx, exp)
-			nonTerminal := managed || slices.ContainsFunc(list, func(l proto.Launcher) bool {
-				return l.Name == exp && !IsTerminalLauncherSource(l.Source, l.Agent)
-			})
-			caller.PromptReadonly = hasCompanion || (req.AllowManagedAgyReadonly && nonTerminal)
 		}
 	}
 

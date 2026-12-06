@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/reviewgate"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -115,6 +116,21 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	}
 	if state := t.Supervision.state(t); state == reviewUserCheck || state == reviewNeedsUser {
 		return nil, errOwnerResultNeedsReview
+	}
+	// A read-only result the dispatching SPACE conversation itself consumed and recorded evidence for closes on
+	// a bare accepted: that space is the result audience (its cards settle on its custody chain and never notify
+	// the owner by design), so no owner-only user_check card is forced (X5/G9). The owner's main chat and ordinary
+	// conversations keep the visible-result delivery proof below (#15566/#17728), and the owner-gate/delivery
+	// checks in toolTaskReview still run for every verdict.
+	if space, inSpace := s.selfSpace(ctx, self); inSpace && strings.TrimSpace(space) != "" {
+		if reviewgate.CanCloseSpaceConsumedReadonly(reviewgate.DispatcherReadonlyFacts{
+			ReviewerIsOrigin:  self == t.Origin,
+			ReviewerInSpace:   true,
+			Readonly:          p.Tasks[i].Readonly,
+			HasReviewEvidence: strings.TrimSpace(in.Reason) != "" || strings.TrimSpace(in.Note) != "",
+		}) {
+			return nil, nil
+		}
 	}
 	delivery := s.ownerResultDelivery(ctx, self, t, in)
 	if delivery == nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/capability/capabilityadapt"
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/readonlycmd"
@@ -74,6 +75,8 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 		safe = readonlycmd.Safe(ix.ToolInput, ix.Cwd)
 	}
 	rule := capabilityadapt.Rule(level, ix.Kind, tool, persona, safe)
+	policyText := prompts.RenderReadonlyTaskPlanExit()
+	lang := s.lang(ctx)
 	var r proto.Resolution
 	switch {
 	case rule.Verdict == "allow":
@@ -81,10 +84,18 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 		r = proto.Resolution{Allow: &allow}
 	case rule.Verdict == "deny" && ix.Kind == proto.IxPlan:
 		approve := false
-		r = proto.Resolution{Approve: &approve, Feedback: prompts.RenderReadonlyTaskPlanExit()}
+		r = proto.Resolution{
+			Approve:        &approve,
+			Feedback:       policyText,
+			ReceiptMessage: cardreceipt.Deny(lang, cardreceipt.KindPlan, cardreceipt.ActorPolicy, policyText),
+		}
 	case rule.Verdict == "deny":
 		allow := false
-		r = proto.Resolution{Allow: &allow, Message: prompts.RenderReadonlyTaskPlanExit()}
+		r = proto.Resolution{
+			Allow:          &allow,
+			Message:        policyText,
+			ReceiptMessage: cardreceipt.Deny(lang, cardreceipt.KindPermission, cardreceipt.ActorPolicy, policyText),
+		}
 	default:
 		return proto.Resolution{}, false, nil
 	}
@@ -95,10 +106,15 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 }
 
 // sessionLevel is the level ("readonly", "workspace" or "full") the session that raised ix runs at, as the hub
-// resolved it: a read-only task of a started plan is readonly; an agent a party dispatched runs at its permission mode's
-// level. Empty when the hub resolved none: a session the owner
-// started, or an assistant conversation, keeps every card for its route.
+// resolved it for the dispatch: the canonical capability persisted on the agent's custody record is the single truth
+// for every dispatch entry (task_plan, a2a_send, agent_start, dispatch_start, task_spawn). When no dispatch truth is
+// held (legacy rows, an owner-started session) it falls back to a read-only task of a started plan, then to the
+// session's permission mode. Empty when the hub resolved none: a session the owner started, or an assistant
+// conversation, keeps every card for its route.
 func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (string, error) {
+	if level := s.custodyCapabilityLevel(ctx, ix.MachineID, ix.SessionID); level != "" {
+		return level, nil
+	}
 	if todo, ok := s.taskOf(ctx, ix.MachineID, ix.SessionID); ok {
 		plans, err := s.conversationPlans(ctx, todo.Origin)
 		if err != nil {
@@ -124,6 +140,91 @@ func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (strin
 		return "", nil
 	}
 	return capabilityadapt.Level(false, sess.PermissionMode).Level, nil
+}
+
+// custodyCapabilityLevel reads the canonical capability the dispatch resolver persisted on the agent's stored custody
+// record (resolved_launch.capability), then the subagent index snapshot kept for pre-table links. It returns "" when
+// no parseable dispatch truth is held, so sessionLevel can use its legacy derivations.
+func (s *Service) custodyCapabilityLevel(ctx context.Context, machine, session string) string {
+	canonical := s.canonical(machine)
+	if st := s.custodyStore(); st != nil {
+		row, err := st.Custody(ctx, canonical, session)
+		if err != nil {
+			s.logf("custody: read capability %s/%s: %v", machine, session, err)
+		} else if row != nil && len(row.ResolvedLaunch) > 0 {
+			var wire assistantwire.ResolvedLaunchWire
+			if json.Unmarshal(row.ResolvedLaunch, &wire) == nil {
+				if level := capabilityadapt.ResolvedLevel(wire.Capability, wire.LegacyMode).Level; level != "" {
+					return level
+				}
+			}
+		}
+	}
+	if link, ok := s.lookupSubagentLink(ctx, canonical, session); ok && link.ResolvedLaunch != nil {
+		if level := capabilityadapt.ResolvedLevel(link.ResolvedLaunch.Capability, link.ResolvedLaunch.LegacyMode).Level; level != "" {
+			return level
+		}
+	}
+	return ""
+}
+
+// cardAnswerActor classifies the conversation self that settled card ix as the child's direct dispatcher or an upper
+// custody-chain rung, reading the chain nearest the child to main. An unreadable chain defaults to the dispatching
+// supervision side: an assistant answer is never the owner's phone action.
+func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, self string) cardreceipt.Actor {
+	if self == "" {
+		return cardreceipt.ActorOwner
+	}
+	chain, ok := s.custodyChain(ctx, ix.MachineID, ix.SessionID)
+	if !ok {
+		return cardreceipt.ActorDispatcher
+	}
+	convLevelSeen := false
+	for _, lvl := range custodyadapt.Levels(chain) {
+		switch lvl.Kind {
+		case "session", "lead", "main":
+			if lvl.Session == self {
+				if !convLevelSeen {
+					return cardreceipt.ActorDispatcher // the nearest conversation level is the dispatching party
+				}
+				return cardreceipt.ActorChain // a space lead or main above the dispatcher
+			}
+			convLevelSeen = true
+		case "agent":
+			if lvl.Session == self {
+				return cardreceipt.ActorDispatcher // an agent parent that dispatched it
+			}
+		}
+	}
+	return cardreceipt.ActorDispatcher
+}
+
+// fillDenialReceipt ensures every plan/permission denial the node receives carries the unified, localized,
+// actor-attributed receipt. Paths that already stamped one (the capability policy decision, the routed supervisor
+// answer) keep it; owner/terminal/default resolutions are classified from Resolution.AnsweredBy. The node uses the
+// receipt verbatim and falls back to its legacy composition only when an older manager sent none.
+func (s *Service) fillDenialReceipt(ctx context.Context, ix *proto.Interaction, r *proto.Resolution) {
+	if r == nil || r.ReceiptMessage != "" {
+		return
+	}
+	var kind cardreceipt.Kind
+	var note string
+	denied := false
+	switch ix.Kind {
+	case proto.IxPlan:
+		if r.Approve != nil && !*r.Approve {
+			kind, note, denied = cardreceipt.KindPlan, r.Feedback, true
+		}
+	case proto.IxPermission:
+		if r.Allow != nil && !*r.Allow {
+			kind, note, denied = cardreceipt.KindPermission, r.Message, true
+		}
+	}
+	if !denied {
+		return
+	}
+	actor := cardreceipt.ActorFromAnsweredBy(r.AnsweredBy, false, false)
+	r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), kind, actor, note)
 }
 
 // dispatchedAgent says whether a party (a conversation or another agent) started the agent machine/session, so a
