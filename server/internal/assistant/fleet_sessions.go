@@ -364,7 +364,8 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	// A hub that takes the archived rows apart (#6836) gets the rows the apps see here and the archived ones on their
 	// own, when they change: they are the most of a machine that has been used for months, and the hub leaves them
 	// out of everything it sends the apps.
-	apart := s.hello(context.Background()).ArchivedApart
+	hello := s.hello(context.Background())
+	apart := hello.ArchivedApart
 	mark := s.archiveMark()
 	if len(fixed) > 0 {
 		mark = fixed[0]
@@ -441,14 +442,26 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	f.enc.Reset()
 	var b []byte // nil when the list does not encode, as json.Marshal gives
 	var told sentList
+	last := f.sent[machine]
 	if jsonv2.MarshalWrite(&f.enc, msg, json.DefaultOptionsV1()) == nil {
-		told = sentList{n: f.enc.Len(), sum: sha256.Sum256(f.enc.Bytes())}
-		if told == f.sent[machine] {
+		told.listDigest = digestList(f.enc.Bytes())
+		if told.listDigest == last.listDigest {
 			return list
 		}
-		b = bytes.Clone(f.enc.Bytes()) // enc is the next list's: what is told is never written again
-	} else if f.sent[machine].n == 0 {
+		b = f.enc.Bytes()
+	} else if last.n == 0 {
 		return list
+	}
+	event := assistantwire.EventFleetSessions
+	if hello.SessionsPatch && b != nil {
+		var patch []byte
+		told.patch, patch = patchFleetSessions(msg, b, last.patch)
+		if patch != nil {
+			event, b = assistantwire.EventFleetSessionsPatch, patch
+		}
+	}
+	if event == assistantwire.EventFleetSessions {
+		b = bytes.Clone(b) // enc is the next list's: what is told is never written again
 	}
 	if f.sent == nil {
 		f.sent = map[string]sentList{}
@@ -461,7 +474,9 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 		s.directionTreeSoon()
 	}
 	s.todoRunsChanged(machine) // a card, a seen turn: a to-do's view may file it elsewhere (todo_view_push.go)
-	s.hub.Tell(assistantwire.EventFleetSessions, rpc.Marshaled(b))
+	if err := s.hub.Tell(event, rpc.Marshaled(b)); err != nil && hello.SessionsPatch {
+		delete(f.sent, machine) // the next change may only be sent against a list known to have been written
+	}
 	s.liveChanged(false)
 	return list
 }
@@ -555,13 +570,6 @@ func awaitingReply(list []proto.Session) []proto.Session {
 		}
 	}
 	return out
-}
-
-// sentList is what is kept of the list last told the hub for a machine: the length and SHA-256 of its JSON. Zero: none,
-// or one that did not encode (told as null), so the next list that encodes is told.
-type sentList struct {
-	n   int
-	sum [sha256.Size]byte
 }
 
 // decorated returns a machine's sessions as the apps get them: the unified states, the pending interaction counts,

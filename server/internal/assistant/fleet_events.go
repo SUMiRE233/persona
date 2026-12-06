@@ -544,13 +544,20 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 // FleetUp: the connection to the hub is (again) up: it gets every pending interaction, every session list and the
 // fleet again (it may have restarted and know nothing).
 func (s *Service) FleetUp(ctx context.Context) {
+	s.fleetUpReset(ctx, true)
+}
+
+func (s *Service) fleetUpReset(ctx context.Context, resetSent bool) {
 	if !s.fleetOn() {
 		return
 	}
 	s.fleetStart(ctx)
 	defer s.boardFleetUp() // the pending cards are read: the board may have changed while the assistant was away
 	s.fleet.sentMu.Lock()
-	s.fleet.sent, s.fleet.archived = nil, nil
+	if resetSent {
+		s.fleet.sent = nil
+	}
+	s.fleet.archived = nil
 	s.fleet.sentMu.Unlock()
 	s.tellPendingInteractions(ctx)
 	// Reconnect reads only session reviews. Other phone cards still belong to their
@@ -568,6 +575,15 @@ func (s *Service) FleetUp(ctx context.Context) {
 // FleetEvent takes the hub's fleet.* events.
 func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMessage) bool {
 	switch name {
+	case assistantwire.EventFleetSessionsResync:
+		var p assistantwire.FleetSessionsResync
+		if json.Unmarshal(params, &p) == nil && p.MachineID != "" {
+			machine := string(p.MachineID)
+			s.fleet.sentMu.Lock()
+			delete(s.fleet.sent, machine)
+			s.fleet.sentMu.Unlock()
+			s.publishSessions(machine)
+		}
 	case assistantwire.EventClients:
 		var c assistantwire.Clients
 		if json.Unmarshal(params, &c) == nil {
