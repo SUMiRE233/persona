@@ -1,3 +1,4 @@
+import PersonaWire
 import SwiftUI
 
 // A morning or evening routine's facts in its conversation (the `brief` item, #2320; docs/extensions/bots.md "Morning and

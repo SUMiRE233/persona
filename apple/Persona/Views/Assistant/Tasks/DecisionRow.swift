@@ -539,7 +539,7 @@ struct DecisionRow: View {
     @ViewBuilder private func menuItems(_ secondary: CardActions.Decision, without shown: [Int]) -> some View {
         let aside = secondary.later != nil || secondary.dismiss != nil
         if aside {
-            Section(String(localized: "Put It Aside [Decision Menu]")) {
+            Section(String(localized: "Put It Aside")) {
                 if secondary.later != nil {
                     Button {
                         withAnimation(Theme.Motion.state) { TasksStore.shared.laterDecision(todo) }
@@ -559,7 +559,7 @@ struct DecisionRow: View {
             }
         }
         if aside {
-            Section(String(localized: "Answer Another Way [Decision Menu]")) { anotherWay(secondary, without: shown) }
+            Section(String(localized: "Answer Another Way")) { anotherWay(secondary, without: shown) }
         } else {
             anotherWay(secondary, without: shown)
         }
@@ -570,7 +570,7 @@ struct DecisionRow: View {
             Button {
                 if AskAboutDecision.open(todo, ask: ask) { openedChat?() }
             } label: {
-                Text("Ask in Main Chat [Decision Menu]")
+                Text("Ask in Main Chat")
                 Text("Talk it over with Persona in the main chat first")
             }
         }

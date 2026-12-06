@@ -218,4 +218,48 @@ final class CardActionsFixtureTests: XCTestCase {
         XCTAssertEqual(CardActions.agentCard(ix, localOnly: false), CardActions.AgentCard())
         XCTAssertNil(CardActions.declared(PendingCard()), "an empty object declares nothing")
     }
+
+    // MARK: The decision row
+
+    /// The decision row's ⋯ is drawn only with something in it: off the tray, every option on a button, no fixed answer
+    /// and no Ask in Main Chat leave it out (it had Complete Directly, which a decision with options no longer offers).
+    func testTheDecisionMenuIsDrawnOnlyWithSomethingInIt() {
+        let none = CardActions.Decision(writeOther: .init())
+        XCTAssertFalse(DecisionRow.hasMenu(none, options: 2, shown: 2, responses: false))
+        XCTAssertTrue(DecisionRow.hasMenu(none, options: 3, shown: 2, responses: false), "an option with no button")
+        XCTAssertTrue(DecisionRow.hasMenu(none, options: 2, shown: 2, responses: true), "the fixed answers")
+        XCTAssertTrue(DecisionRow.hasMenu(CardActions.Decision(askInMain: .init()), options: 2, shown: 2, responses: false))
+        XCTAssertTrue(DecisionRow.hasMenu(CardActions.Decision(later: .init()), options: 2, shown: 2, responses: false))
+        XCTAssertTrue(DecisionRow.hasMenu(CardActions.Decision(dismiss: .init(disabled: true)), options: 2, shown: 2, responses: false),
+                      "a disabled Don't handle is still drawn")
+    }
+
+    /// Ask in Main Chat puts the decision over the main chat's composer as the web quotes it: the question, each option
+    /// with what it leads to, the recommendation, and a word to Persona to leave it open; the block opens the to-do.
+    func testAskInMainChatQuotesTheDecision() throws {
+        let ask = try Self.decode(TodoAsk.self, [
+            "outcome": "decide", "verdict": "Merge the export fix now, or wait for a review?", "asked_at": "2026-12-01T10:00:00Z",
+            "options": [["label": "Merge now", "leads_to": "It ships today"], ["label": "Wait for review"]],
+        ])
+        let todo = TodoItem(id: "t1", title: "Fix the export")
+        let ref = AskAboutDecision.context(todo, ask: ask)
+        XCTAssertEqual(ref.kind, "context")
+        XCTAssertEqual(ref.url, "persona://task/t1")
+        let lines = ref.text.components(separatedBy: "\n")
+        XCTAssertEqual(Array(lines.prefix(4)), ["Merge the export fix now, or wait for a review?", "", "- Merge now: It ships today",
+                                                "- Wait for review"])
+        XCTAssertEqual(lines.count, 8, ref.text)
+        XCTAssertTrue(lines[5].contains("Merge now"), "the recommendation, the first option when the hub names none")
+    }
+
+    /// Later is always possible: a to-do with no round to name is put aside by an empty one, as the web keys it.
+    func testLaterHasAKeyWithoutARound() {
+        let todo = TodoItem(id: "t1", title: "Fix the export", manager: "owner")
+        XCTAssertNil(TasksStore.decisionKey(todo))
+        XCTAssertEqual(TasksStore.laterKey(todo), "decision:owner:t1:")
+        let store = TasksStore(toast: { _ in })
+        XCTAssertFalse(store.decisionHidden(todo))
+        store.laterDecision(todo)
+        XCTAssertTrue(store.decisionHidden(todo))
+    }
 }

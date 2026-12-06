@@ -6,7 +6,8 @@ import PersonaWire
 /// web and Android). A form in the subset the app can draw: a row per field, Decline / Submit, and Cancel under them. A
 /// form outside it: Decline / Hand Back to Computer, so the terminal answers it. A link: who asks, where it goes and the
 /// whole URL, Open Link in the app's link card (as every link in a conversation), and Continue only once this card
-/// opened it. The panel's ⋯ › Handle in Terminal on Computer hands any of them back, as on every card.
+/// opened it. The panel's Hand Back to Computer under the body hands a form it can fill and a link back, where the hub
+/// offers it (`CardActions`, #24224).
 struct ElicitationForm: View {
     @Environment(AppModel.self) private var model
     /// The chat's link card; nil outside a chat, where this card opens its own (`link`).
