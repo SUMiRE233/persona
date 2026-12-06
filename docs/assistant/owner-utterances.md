@@ -141,7 +141,9 @@ input, never a rule.
   the user message is JSON data (`prompts.OwnerWordsTriageInput`): the lines oldest first with their time, channel,
   tab, directory, conversation and words (cut to 1,500 characters), for a Persona conversation's line the turn before
   it and its reply from the chat search index (`db.SearchTurnReply`, #24292: the assistant's last two items before the
-  owner's next message, each up to 800 characters, then that message), for a line sent to an Agent its lane, and where
+  owner's next message, each up to 800 characters, then that message; a line about an open task is attached even when
+  its reply finished it, and only a line no open task fits is `not_task` when its reply finished it, a new task when
+  work is left), for a line sent to an Agent its lane, and where
   its session's lines of the last day went; the 40 most recently updated open tasks (`todos` of item type `task`, not done) with their notes, project,
   latest three lines and Agents' sessions; their projects; the lanes; and the owner's ten latest corrections.
 - **The answer**: one row per line, `{"id", "outcome": "attach" | "new" | "not_task" | "unsure", "task", "title",
