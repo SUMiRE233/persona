@@ -172,3 +172,16 @@ func DenyResolution(lang i18n.Lang, kind string, r *proto.Resolution) string {
 	}
 	return Deny(lang, kind, actor, note)
 }
+
+// PolicyDenyResolution builds the pre-card capability-policy denial for kind (KindPlan or KindPermission): the card
+// is refused before it is created, carries the policy instruction as the feedback/message, and stamps the
+// policy-attributed receipt the node hook renders verbatim. Keeping the proto.Resolution construction here keeps
+// the root card route to a single call per verdict.
+func PolicyDenyResolution(lang i18n.Lang, kind, policyText string) proto.Resolution {
+	receipt := Deny(lang, kind, ActorPolicy, policyText)
+	deny := false
+	if kind == KindPlan {
+		return proto.Resolution{Approve: &deny, Feedback: policyText, ReceiptMessage: receipt}
+	}
+	return proto.Resolution{Allow: &deny, Message: policyText, ReceiptMessage: receipt}
+}

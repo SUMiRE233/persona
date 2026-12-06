@@ -34,6 +34,27 @@ func continuesArgsWithLauncher(from, launcher string) json.RawMessage {
 	return raw
 }
 
+// continuesWritableAgyArgs is the writable variant for the native-agy session.close regression: that test exercises
+// stopping/releasing the OLD native Antigravity session, not read-only dispatch. Under G19 a read-only agy
+// replacement is refused at resolve, so the continuation payload stays writable (the explicit bypass mode is the
+// owner's choice) and the agy→agy continuation keeps the same provider.
+func continuesWritableAgyArgs(from string) json.RawMessage {
+	task := map[string]any{
+		"title":         "Continue task",
+		"prompt":        "Previous Agent stopped; carry on the remaining work.",
+		"machine":       "box",
+		"cwd":           "/code/app",
+		"readonly":      false,
+		"permission":    "bypassPermissions",
+		"why":           "Repository lives on box",
+		"continues":     from,
+		"continues_why": "Replacing previous Agent",
+		"launcher":      "agy",
+	}
+	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
+	return raw
+}
+
 // runContinues submits a continuation plan and, if a cross-provider handoff waits for Start, confirms it on the card.
 func runContinues(t *testing.T, e *threadEnv, todoID, launcher string) (string, error) {
 	t.Helper()
@@ -132,7 +153,7 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 			})
 
 			// 1. A failed runtime close stays fail-closed: no release, no replacement start.
-			res, err := e.s.toolTaskPlan(context.Background(), "m1", continuesArgsWithLauncher("todo_agy", "agy"))
+			res, err := e.s.toolTaskPlan(context.Background(), "m1", continuesWritableAgyArgs("todo_agy"))
 			if err != nil || !strings.Contains(res, "Antigravity runtime is disconnected") {
 				t.Fatalf("failed runtime close: result=%q err=%v", res, err)
 			}
@@ -142,7 +163,7 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 
 			// 2. Once runtime close succeeds, the old native AGY link is released and replacement starts on the same to-do.
 			failClose.Store(false)
-			res, err = e.s.toolTaskPlan(context.Background(), "m1", continuesArgsWithLauncher("todo_agy", "agy"))
+			res, err = e.s.toolTaskPlan(context.Background(), "m1", continuesWritableAgyArgs("todo_agy"))
 			if err != nil || strings.Contains(res, "dispatch failed") {
 				t.Fatalf("continuation failed after runtime close succeeded: result=%q err=%v", res, err)
 			}

@@ -198,26 +198,10 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 			body:       `{"task":{"machine":"box","guest":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
 			wantReason: agyModeIgnoredGuestSession,
 		},
-		{
-			name:       "readonly task blocks teamwork",
-			body:       `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "plan permission blocks teamwork",
-			body:       `{"task":{"machine":"box","permission":"plan"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "tier-resolved plan permission blocks teamwork in preview",
-			body:       `{"task":{"machine":"box"},"caller":{"tier":"agy-plan"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
-		{
-			name:       "candidate-resolved plan permission blocks teamwork in preview",
-			body:       `{"task":{"machine":"box"},"start_defaults":{"rules":[{"when":{},"then":{"candidates":[{"name":"agy-plan"}],"agy_mode":"teamwork"}}]}}`,
-			wantReason: agyModeIgnoredReadonly,
-		},
+		// Read-only intent on agy (readonly flag, permission=plan, or a plan-permission tier/candidate) now fails
+		// closed at the shared resolve before the agy_mode guardrail runs: see
+		// TestStartDefaultsPreviewReadonlyAgyFailsClosed. The teamwork guardrail reason itself stays covered by the
+		// research work_mode case below and by start_defaults.go's guardrail unit coverage.
 		{
 			name:       "research work_mode blocks teamwork",
 			body:       `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
@@ -246,15 +230,12 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 		})
 	}
 
-	// Read-only research task still allows boost/goal on agy, and heavy/standard allows teamwork.
+	// Read-only agy boost is no longer a soft prompt-mode start: it fails closed with readonly_unsupported,
+	// covered by TestStartDefaultsPreviewReadonlyAgyFailsClosed. The writable/research cases below keep asserting
+	// the agy_mode values the policy would apply on a runnable agy start.
 	for _, tc := range []struct {
 		name, body, want string
 	}{
-		{
-			name: "readonly allows boost",
-			body: `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
-			want: "boost",
-		},
 		{
 			name: "research allows goal",
 			body: `{"task":{"machine":"box","work_mode":"research"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"goal"}}]}}`,
@@ -285,6 +266,56 @@ func TestStartDefaultsPreviewAgyModeAndGuardrails(t *testing.T) {
 		if code, out := postAgyPreview(t, s, body); code != http.StatusBadRequest {
 			t.Fatalf("invalid preview %s: status=%d out=%v", body, code, out)
 		}
+	}
+}
+
+// G19 at the preview boundary: every way a preview can express a read-only intent that lands on agy (explicit
+// readonly flag, permission=plan, a caller-named plan tier, or a rule candidate resolving to the plan tier) is refused
+// by the same unified resolve a real task_plan uses, with the coded readonly_unsupported payload and the machine's
+// strong-read-only alternatives. The preview must never advertise an agy agy_mode for such a task.
+func TestStartDefaultsPreviewReadonlyAgyFailsClosed(t *testing.T) {
+	s, _ := agyDefaultsHub(t)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "readonly flag with explicit agy and teamwork rule",
+			body: `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
+		},
+		{
+			name: "permission plan with explicit agy",
+			body: `{"task":{"machine":"box","permission":"plan"},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
+		},
+		{
+			name: "caller tier agy-plan",
+			body: `{"task":{"machine":"box"},"caller":{"tier":"agy-plan"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"teamwork"}}]}}`,
+		},
+		{
+			name: "rule candidate agy-plan",
+			body: `{"task":{"machine":"box"},"start_defaults":{"rules":[{"when":{},"then":{"candidates":[{"name":"agy-plan"}],"agy_mode":"teamwork"}}]}}`,
+		},
+		{
+			name: "readonly flag with boost rule",
+			body: `{"task":{"machine":"box","readonly":true},"caller":{"launcher":"agy"},"start_defaults":{"rules":[{"when":{},"then":{"agy_mode":"boost"}}]}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out := postAgyPreview(t, s, tc.body)
+			if code != http.StatusBadRequest || out["code"] != "readonly_unsupported" {
+				t.Fatalf("preview = status %d body %v, want 400 readonly_unsupported", code, out)
+			}
+			if out["launcher"] != "agy" || out["delivered"] != "none" {
+				t.Fatalf("readonly refusal payload = %v, want launcher=agy delivered=none", out)
+			}
+			launchers, _ := out["launchers"].(string)
+			if !strings.Contains(launchers, "claude") {
+				t.Fatalf("readonly refusal alternatives = %q, want a strong-readonly claude choice", launchers)
+			}
+			if _, hasMode := out["agy_mode"]; hasMode {
+				t.Fatalf("refused preview must not advertise agy_mode: %v", out)
+			}
+		})
 	}
 }
 

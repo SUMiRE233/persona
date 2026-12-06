@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/readonlycmd"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -75,27 +76,17 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 		safe = readonlycmd.Safe(ix.ToolInput, ix.Cwd)
 	}
 	rule := capabilityadapt.Rule(level, ix.Kind, tool, persona, safe)
-	policyText := prompts.RenderReadonlyTaskPlanExit()
 	lang := s.lang(ctx)
+	policyText := prompts.RenderReadonlyTaskPlanExit()
 	var r proto.Resolution
 	switch {
 	case rule.Verdict == "allow":
 		allow := true
 		r = proto.Resolution{Allow: &allow}
 	case rule.Verdict == "deny" && ix.Kind == proto.IxPlan:
-		approve := false
-		r = proto.Resolution{
-			Approve:        &approve,
-			Feedback:       policyText,
-			ReceiptMessage: cardreceipt.Deny(lang, cardreceipt.KindPlan, cardreceipt.ActorPolicy, policyText),
-		}
+		r = cardreceipt.PolicyDenyResolution(lang, cardreceipt.KindPlan, policyText)
 	case rule.Verdict == "deny":
-		allow := false
-		r = proto.Resolution{
-			Allow:          &allow,
-			Message:        policyText,
-			ReceiptMessage: cardreceipt.Deny(lang, cardreceipt.KindPermission, cardreceipt.ActorPolicy, policyText),
-		}
+		r = cardreceipt.PolicyDenyResolution(lang, cardreceipt.KindPermission, policyText)
 	default:
 		return proto.Resolution{}, false, nil
 	}
@@ -105,13 +96,12 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 	return r, true, nil
 }
 
-// sessionLevel is the level ("readonly", "workspace" or "full") the session that raised ix runs at. The contract
-// is layered and unchanged for task_plan: a read-only task of a STARTED plan is readonly; otherwise a dispatched
-// non-assistant session maps its live permission mode. The X1/G4 closure additionally promotes an explicitly
-// resolved readonly dispatch from the non-task_plan entries (a2a_send, agent_start, dispatch_start, …) recorded
-// on custody, so those entries deny ExitPlanMode before a card exactly like task_plan. Custody workspace/full never
-// short-circuit the live-mode/state guards, and task_plan-origin agents stay governed by the started-plan check.
-// Empty when the hub resolved none: an owner-started session or an assistant conversation keeps every card to route.
+// sessionLevel is the level ("readonly", "workspace" or "full") the session that raised ix runs at. A read-only
+// task of a STARTED plan is readonly (task_plan's authoritative check); otherwise a dispatched non-assistant
+// session maps its live permission mode. The X1/G4 closure promotes a non-task_plan dispatch whose custody snapshot
+// or in-memory link records an explicit readonly level (dispatchcap.NonTaskPlanReadonly), so a2a/agent_start/
+// dispatch/spawn deny ExitPlanMode before a card like task_plan; custody workspace/full never short-circuit the
+// live-mode guards. Empty when the hub resolved none: an owner-started or assistant session keeps every card to route.
 func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (string, error) {
 	if todo, ok := s.taskOf(ctx, ix.MachineID, ix.SessionID); ok {
 		plans, err := s.conversationPlans(ctx, todo.Origin)
@@ -143,31 +133,29 @@ func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (strin
 	return capabilityadapt.Level(false, sess.PermissionMode).Level, nil
 }
 
-// custodyDispatchReadonly reports whether a non-task_plan dispatch (a2a/agent_start/dispatch/spawn) recorded an
-// explicit readonly canonical capability on its custody resolved launch or in-memory subagent link. task_plan
-// agents are excluded: their readonly is authoritative only via the started-plan check in sessionLevel, so a plan
-// moved away from started keeps the original card/report guards.
+// custodyDispatchReadonly reports the X1/G4 promotion for a non-task_plan dispatch from its custody resolved
+// launch row or the in-memory subagent link. The origin/level gate is dispatchcap.NonTaskPlanReadonly.
 func (s *Service) custodyDispatchReadonly(ctx context.Context, machine, session string) bool {
-	isReadonly := func(capabilityRaw, legacyMode, origin string) bool {
-		return origin != "task_plan" && capabilityadapt.ResolvedLevel(capabilityRaw, legacyMode).Level == "readonly"
+	levelOf := func(w assistantwire.ResolvedLaunchWire) string {
+		return capabilityadapt.ResolvedLevel(w.Capability, w.LegacyMode).Level
 	}
 	if st := s.custodyStore(); st != nil {
 		if row, err := st.Custody(ctx, machine, session); err == nil && row != nil && len(row.ResolvedLaunch) > 0 {
 			var w assistantwire.ResolvedLaunchWire
-			if json.Unmarshal(row.ResolvedLaunch, &w) == nil && isReadonly(w.Capability, w.LegacyMode, row.Origin) {
+			if json.Unmarshal(row.ResolvedLaunch, &w) == nil && dispatchcap.NonTaskPlanReadonly(row.Origin, levelOf(w)) {
 				return true
 			}
 		}
 	}
-	if link, ok := s.lookupSubagentLink(ctx, machine, session); ok && link.ResolvedLaunch != nil {
-		if isReadonly(link.ResolvedLaunch.Capability, link.ResolvedLaunch.LegacyMode, link.Origin) {
-			return true
-		}
+	if link, ok := s.lookupSubagentLink(ctx, machine, session); ok && link.ResolvedLaunch != nil &&
+		dispatchcap.NonTaskPlanReadonly(link.Origin, levelOf(*link.ResolvedLaunch)) {
+		return true
 	}
 	return false
 }
 
-// cardAnswerActor maps the answering conversation to its custody-chain actor; the pure decision is cardreceipt.ActorFromChain.
+// cardAnswerActor maps the answering conversation to its custody-chain actor; the classification is the pure
+// cardreceipt.ActorFromChain over custodyadapt.Levels.
 func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, self string) string {
 	if self == "" {
 		return cardreceipt.ActorOwner
@@ -177,7 +165,8 @@ func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, sel
 		return cardreceipt.ActorDispatcher
 	}
 	levels := custodyadapt.Levels(chain)
-	kinds, sessions := make([]string, len(levels)), make([]string, len(levels))
+	kinds := make([]string, len(levels))
+	sessions := make([]string, len(levels))
 	for i, lvl := range levels {
 		kinds[i], sessions[i] = lvl.Kind, lvl.Session
 	}

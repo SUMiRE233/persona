@@ -181,6 +181,15 @@ func (r ResolvedLaunch) Accept(v ResolvedLaunchVisitor) {
 
 func isExplicitSource(s Source) bool { return s != (Source{}) && s.IsExplicit() }
 
+// isNamedSelectionSource reports whether a dimension was chosen by the caller directly (an explicit launcher,
+// runtime or channel) or by naming a tier preset. Both are the caller's own selection of an execution pair, so a
+// required capability the pair cannot enforce (G19: a read-only task on a prompt-only/no-readonly runtime such as
+// agy) must fail with readonly_unsupported and the machine's alternatives. Only the lower default layers
+// (space profile, model configuration, launcher/runtime defaults) may be silently rerouted with a switch notice.
+func isNamedSelectionSource(s Source) bool {
+	return isExplicitSource(s) || s == SourcePreset()
+}
+
 // SameExplicitChoices reports whether r and other agree on every dimension that was explicitly chosen by the caller.
 // Used when re-resolving a persisted launch after live facts change: an explicit drift must fail rather than silently change.
 func (r ResolvedLaunch) SameExplicitChoices(other ResolvedLaunch) bool {
@@ -818,8 +827,10 @@ func resolveRuntimeChannel(
 		chName := unwrapChannelName(merged.channel.val)
 		rtDecl, chDecl, blockFail := validatePairOnMachine(machine, rtName, chName, merged.model.val, finalCap, facts)
 		if blockFail == nil {
-			// Skip non-explicit runtime that cannot enforce the required capability (e.g. readonly).
-			if !runtimeSupportsCapability(rtDecl, finalCap, facts.caller.promptReadonly) && !isExplicitSource(merged.runtime.src) {
+			// Skip a default-layer runtime that cannot enforce the required capability (e.g. readonly) and reroute
+			// to a capable pair with a notice. A runtime named directly or through a tier preset is the caller's
+			// selection: leave the pair in place so Step 7 returns readonly_unsupported with alternatives (G19).
+			if !runtimeSupportsCapability(rtDecl, finalCap, facts.caller.promptReadonly) && !isNamedSelectionSource(merged.runtime.src) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}
 				chSrc := SourceLauncherDefault()
 				if isExplicitSource(merged.channel.src) {
@@ -935,9 +946,10 @@ func resolveRuntimeChannel(
 		return fbRT, fbCH, rtSrc, chSrc, fbNotice, nil
 	}
 
-	// If a single non-explicit dimension (runtime or channel) had no eligible pair (e.g. readonly or unhealthy),
-	// try relaxing that non-explicit dimension before refusing.
-	if hasRT && !isExplicitSource(merged.runtime.src) {
+	// If a single default-layer dimension (runtime or channel) had no eligible pair (e.g. readonly or unhealthy),
+	// try relaxing that dimension before refusing. A runtime named directly or by a tier preset is a named
+	// selection: do not relax it away; fall through to the exact structured refusal below (G19).
+	if hasRT && !isNamedSelectionSource(merged.runtime.src) {
 		rtName := unwrapRuntimeName(merged.runtime.val)
 		altRT, altCH, altNotice, altOK := selectBestPair(machine, pairRequest{
 			model:      merged.model.val,

@@ -888,6 +888,10 @@ func TestAutomaticRetryDoesNotPreserveGeneratedModelOnFallback(t *testing.T) {
 	}
 }
 func TestPolicyPresetKeepsAssignmentPermissionForTaskSpawn(t *testing.T) {
+	// wantSpawn is the effective permission_mode of the parent's first start AND of the task_spawn child (the child
+	// inherits the assignment's StartPermission/Permission). Under X3/G20 a caller-explicit mode is authoritative
+	// end to end and is never absorbed into an Allow-all launcher's bypass: the "explicit caller with Allow all"
+	// case therefore keeps acceptEdits on both starts, instead of the old AllowAll upgrade to bypassPermissions.
 	for _, c := range []struct {
 		name              string
 		beforeStart       string
@@ -899,7 +903,7 @@ func TestPolicyPresetKeepsAssignmentPermissionForTaskSpawn(t *testing.T) {
 	}{
 		{"unchanged default", "acceptEdits", "", "other", "", "acceptEdits", "acceptEdits"},
 		{"changed default", "plan", "", "other", "", "plan", "plan"},
-		{"explicit caller with Allow all", "acceptEdits", "acceptEdits", "first", "", "acceptEdits", "bypassPermissions"},
+		{"explicit caller mode preserved on Allow all", "acceptEdits", "acceptEdits", "first", "", "acceptEdits", "acceptEdits"},
 		{"explicit plan on Allow all", "acceptEdits", "plan", "first", "plan", "plan", "plan"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

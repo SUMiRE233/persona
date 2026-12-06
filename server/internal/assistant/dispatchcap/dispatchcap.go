@@ -59,3 +59,13 @@ func CallerNamedMode(raw string) bool {
 func FailClosedReadonly(promptOnlyOrUnsupported bool) bool {
 	return promptOnlyOrUnsupported
 }
+
+// NonTaskPlanReadonly is the X1/G4 custody-promotion origin gate: a custody-recorded resolved level of
+// "readonly" promotes a dispatch from every entry except task_plan (a2a_send, agent_start, dispatch_start,
+// task_spawn, retry) so its ExitPlanMode/permission cards are refused before creation exactly like a started
+// plan's readonly task. task_plan-origin agents stay governed by the started-plan read-only check in the root
+// sessionLevel, so a plan that moved away from started keeps its original card/report guards. level is the
+// canonical level projected by capabilityadapt.ResolvedLevel from the resolved wire.
+func NonTaskPlanReadonly(origin, level string) bool {
+	return origin != "task_plan" && level == "readonly"
+}
