@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -226,6 +227,11 @@ func (s *Store) SessionTaskHints(_ context.Context, since time.Time) ([]db.Sessi
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// TriageOpenedTaskIDs are the tasks the triage opened itself (Opened), in order.
+func (s *Store) TriageOpenedTaskIDs(context.Context) ([]string, error) {
+	return slices.Sorted(maps.Keys(s.Opened())), nil
 }
 
 // SearchTurnsAround are Turns[item]: the turns before and after it.

@@ -305,6 +305,25 @@ func (d *DB) OpenTriageTasks(ctx context.Context, limit int) ([]TriageTask, erro
 	return out, agents.Err()
 }
 
+// TriageOpenedTaskIDs are the tasks the triage of the owner's words opened itself (task_workspace_tasks), open or
+// not: what a dry run leaves out to measure a window again after a real run, as if that run had opened none (#24292).
+func (d *DB) TriageOpenedTaskIDs(ctx context.Context) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT task_id FROM task_workspace_tasks ORDER BY task_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // SearchTurnsAround are the turns of the conversation machine/session the chat search index keeps just before its item
 // item (at most before of them, in order) and just after it (at most after); none when the index does not have it.
 func (d *DB) SearchTurnsAround(ctx context.Context, machine, session, item string, before, after int) ([]SearchItemRow, []SearchItemRow, error) {

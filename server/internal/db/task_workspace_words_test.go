@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -70,6 +71,9 @@ func TestTaskWorkspaceWords(t *testing.T) {
 	if err := sorted(b, "new:todo_docs", &TaskWordsLink{UtteranceID: b, TaskID: "todo_docs", By: TaskWordsByTriage, Opened: true, At: now},
 		&TaskWordsOpened{TaskID: "todo_docs", At: now, LaneMachine: "mac-1", LaneSession: "agent-1"}); err != nil {
 		t.Fatal(err)
+	}
+	if ids, err := d.TriageOpenedTaskIDs(ctx); err != nil || !slices.Equal(ids, []string{"todo_docs"}) {
+		t.Fatalf("the tasks the triage opened: %v %v (want only the one it opened, not the one a line was attached to)", ids, err)
 	}
 	words, err := d.TaskOwnerUtterances(ctx, "todo_login")
 	if err != nil || len(words) != 1 || words[0].ID != a || words[0].Triage != "task:todo_login" {

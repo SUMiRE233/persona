@@ -336,7 +336,7 @@ func taskIDFor(id int64) string {
 // model's name. Only a failed call is an error: an answer that holds no object is an answer that does not hold.
 func ask(ctx context.Context, j judge, system, user string) (string, string, error) {
 	req := ai.Request{System: system, Messages: []ai.Message{{Role: ai.RoleUser, Content: user}}, MaxTokens: maxTokens}
-	for attempt := 0; ; attempt++ {
+	for attempt, tries := 0, 1; ; {
 		cctx, cancel := context.WithTimeout(ctx, callTimeout)
 		r, err := j.model.Chat(cctx, req)
 		cancel()
@@ -345,7 +345,16 @@ func ask(ctx context.Context, j judge, system, user string) (string, string, err
 			j.spent.usage = j.spent.usage.Add(r.Usage)
 		}
 		if err != nil {
-			return "", "", err
+			if !retryable(err) || tries == callTries {
+				return "", "", err
+			}
+			select {
+			case <-ctx.Done():
+				return "", "", err
+			case <-time.After(retryWait << (tries - 1)):
+			}
+			tries++
+			continue
 		}
 		obj, oerr := ai.FirstObject(r.Text)
 		if oerr == nil {
@@ -355,7 +364,21 @@ func ask(ctx context.Context, j judge, system, user string) (string, string, err
 			return "", r.Model, nil
 		}
 		req.MaxTokens *= 2
+		attempt++
 	}
+}
+
+// callTries is how many times one call is made when it fails in a way the same call may not (#24292): a stream that
+// stopped partway ("unexpected EOF"), a reset connection, an upstream's 5xx (ai.Transient). retryWait is the wait
+// before the second, doubled before the third; a var so tests shorten it.
+const callTries = 3
+
+var retryWait = 5 * time.Second
+
+// retryable: err is worth the same call once more. A call that ran out of its own time is not: callTimeout is long,
+// and the next would likely too.
+func retryable(err error) bool {
+	return ai.Transient(err) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // answerRow is one row of the model's answer, decoded strictly. New is a join written the other way round: an attach
