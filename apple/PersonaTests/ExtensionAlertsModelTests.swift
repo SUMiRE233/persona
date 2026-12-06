@@ -61,11 +61,11 @@ struct ExtensionAlertsModelTests {
 
         #expect(model.showsSection)
         #expect(model.categories.count == 2)
-        let required = try #require(model.categories.first { $0.id.rawValue == "medication" })
-        let optional = try #require(model.categories.first { $0.id.rawValue == "hydration" })
-        #expect(required.canDisable == false)
-        #expect(model.canToggle(required) == false, "a category the product requires has no switch")
-        #expect(model.canToggle(optional) == true)
+        let readOnly = try #require(model.categories.first { $0.id.rawValue == "medication" })
+        let toggleable = try #require(model.categories.first { $0.id.rawValue == "hydration" })
+        #expect(readOnly.canDisable == false)
+        #expect(model.canToggle(readOnly) == false, "a read-only category cannot be toggled from the app")
+        #expect(model.canToggle(toggleable) == true)
 
         let limited = makeModel(api: api, fullCredentials: { false })
         await limited.load()
@@ -131,29 +131,29 @@ struct ExtensionAlertsModelTests {
         let api = client(hub)
         let model = makeModel(api: api)
         await model.load()
-        let required = try #require(model.categories.first { $0.id.rawValue == "medication" })
+        let readOnly = try #require(model.categories.first { $0.id.rawValue == "medication" })
 
-        await model.set(required, on: false)
+        await model.set(readOnly, on: false)
 
         #expect(hub.sent("PUT", Self.putPath).isEmpty)
-        #expect(model.isOn(required) == true)
+        #expect(model.isOn(readOnly) == true)
     }
 
-    @Test func requiredCategoryDetailExplainsWhyItIsLockedInZhHans() async throws {
+    @Test func readOnlyCategoryDetailExplainsWhereToChangeItInZhHans() async throws {
         let hub = FakeHub()
         hub.on("GET", Self.categoriesPath, json: Self.categoriesJSON)
         let api = client(hub)
         let model = makeModel(api: api)
         await model.load()
         let medication = try #require(model.categories.first { $0.id.rawValue == "medication" })
-        #expect(medication.canDisable == false, "the medication fixture is the server-required category")
+        #expect(medication.canDisable == false, "the medication fixture represents a read-only config-file category")
 
         let detail = model.rowDetail(medication)
-        // PersonaTests run in zh-Hans; the asserted substring is the shipped zh-Hans required-alert reason,
+        // PersonaTests run in zh-Hans; the asserted substring is the shipped zh-Hans read-only alert reason,
         // worded identically to web #23142 and Android #23289.
         #expect(detail.contains("Health reminders"), "the extension name stays on the secondary line")
         #expect(detail.contains(" · "), "name and reason are joined by the row subtitle separator")
-        #expect(detail.contains("这类提醒为必需项，无法关闭"))
+        #expect(detail.contains("在这个助手的配置文件中设置，请到那里修改"))
     }
 
     @Test func rowKeyStaysStableAcrossTheOptimisticToggle() async throws {

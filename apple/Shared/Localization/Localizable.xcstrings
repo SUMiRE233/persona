@@ -276454,6 +276454,29 @@
         }
       }
     },
+    "Set in this assistant's configuration file; change it there": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set in this assistant's configuration file; change it there"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントの設定ファイルで設定されているため、そこで変更してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这个助手的配置文件中设置，请到那里修改"
+          }
+        }
+      }
+    },
     "These run on their own on the hub machine. To stop one, switch it off in the list above. [Extensions Views a94cf8]": {
       "extractionState": "manual",
       "localizations": {
@@ -276473,29 +276496,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "これらはハブのマシンで自動的に実行されます。止めるには、上の一覧でオフにします。"
-          }
-        }
-      }
-    },
-    "This alert is required and can't be turned off": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This alert is required and can't be turned off"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这类提醒为必需项，无法关闭"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この通知は必須のためオフにできません"
           }
         }
       }

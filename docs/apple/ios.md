@@ -3620,14 +3620,18 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   enabled extension from `GET /api/v1/extensions/-/notification-categories` (`APIClient.extensionAlertCategories`, the
   generated `ExtensionAlertCategories` PersonaWire type; nil on 404). The model fetches only when the hub features contain
   `extension_notify_categories` and the section draws only when the list is non-empty, so an older hub or manager hides it
-  exactly as the web and Android clients do. Each row is a `SettingsSwitchRow` with the category title and the extension name
-  as secondary text, using only `Theme` tokens and `Theme.Icon.notifications`; a category with `can_disable == false` or a
-  client without full owner credentials has its switch disabled. Toggling updates the row at once and calls the same
-  contribution PUT as an extension page's Provides list (`APIClient.setExtensionContribution(..., point:
-  "notification_categories", ...)`); a refusal reverts the switch and the footer shows "Couldn't change this alert: …"
-  (en / zh-Hans / ja in `Localizable.xcstrings`, exact words from design section 14). The mute is owner-wide and enforced by
-  the hub on every device. Tests `ExtensionAlertsModelTests` (feature gate, load, optimistic toggle, revert with FakeHub,
-  404 and credential gating).
+  exactly as the web and Android clients do. Each row is a `SettingsSwitchRow` keyed on the stable
+  `ExtensionAlertCategory.rowKey` (`extension/id`), using only `Theme` tokens and `Theme.Icon.notifications`, with the
+  category title and a secondary line from `ExtensionAlertsModel.rowDetail(_:)`: the extension name, plus a middle dot and
+  a plain-language reason when the switch is dimmed — a read-only extension's category (`can_disable == false`, configured
+  in the assistant's configuration file) shows "Set in this assistant's configuration file; change it there" (en / zh-Hans /
+  ja, matching the web and Android clients), and an in-flight write appends "Saving…"; a client without full owner
+  credentials also disables the switch. Toggling updates the row at once and calls the same contribution PUT as an
+  extension page's Provides list (`APIClient.setExtensionContribution(..., point: "notification_categories", ...)`); a
+  refusal reverts the switch and the footer shows "Couldn't change this alert: …" (en / zh-Hans / ja in
+  `Localizable.xcstrings`, exact words from design section 14). The mute is owner-wide and enforced by the hub on every
+  device. Tests `ExtensionAlertsModelTests` (feature gate, load, optimistic toggle, revert with FakeHub, 404, credential
+  gating, read-only row detail in zh-Hans, and stable `rowKey` identity).
 - **Automatic runs on an extension's page** (#13402): the extension detail page (`ExtensionDetailView`) draws an
   **Automatic runs** section (`ExtensionsViews.schedules(_:)`) immediately after **Provides** when the details carry
   `schedules: [ExtensionScheduleView]` (`HubExtensionDetail.schedules`, generated PersonaWire `ExtensionSchedulesWire`); an
@@ -3647,8 +3651,8 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   Chinese Off / Held / Next / Last words). The per-job on/off switch remains the existing
   `schedules/<id>` contribution switch in the Provides list above; the section footer says the jobs run on the hub machine
   and to stop one there. The new point labels `Automatic run` and `Alert` are added to `ExtensionText.point` so the
-  Provides rows name the `schedules` and `notification_categories` points instead of showing their raw ids. The PersonaWire
-  additions compile for the iOS app, the Mac (iOS-on-Mac) and the watch target (`scripts/app/sim.sh --with-watch`).
+  Provides rows name the `schedules` and `notification_categories` points instead of showing their raw ids. The regenerated
+  PersonaWire types are shared by the iOS app, the Mac (iOS-on-Mac) and the watch target.
 - **Quiet hours**: Settings › Notifications has this device's quiet hours (a switch, then From / Until), only when the prefs answer
   has `quiet`; each change sends `quiet` alone with this device's time zone (`APIClient.setQuietHours`), as the web does. Hours set
   in another zone: the section's footer names that zone instead of this device's (`QuietHours.elsewhere`) until they are changed here.

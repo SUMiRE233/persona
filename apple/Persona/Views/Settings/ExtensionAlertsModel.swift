@@ -66,13 +66,13 @@ import PersonaWire
 
     /// The row's secondary line. The extension's display name (server-localized in the request language) is always
     /// present; when the switch is dimmed for a stable, plain-language reason the localized reason is appended after
-    /// a middle dot, matching the web (#23142) and Android (#23289) rows. A server-required category
-    /// (`can_disable=false`, for example a nearly-full storage alert) says it cannot be turned off; a row whose own
-    /// PUT is in flight carries the shared Saving word.
+    /// a middle dot, matching the web (#23142) and Android (#23289) rows. A read-only extension's category
+    /// (`can_disable=false`, configured in the assistant's configuration file rather than managed through the API)
+    /// directs the owner there; a row whose own PUT is in flight carries the shared Saving word.
     func rowDetail(_ category: ExtensionAlertCategory) -> String {
         let name = category.extensionName
         if !category.canDisable {
-            return "\(name) · \(String(localized: "This alert is required and can't be turned off"))"
+            return "\(name) · \(String(localized: "Set in this assistant's configuration file; change it there"))"
         }
         if isChanging(category) {
             return "\(name) · \(String(localized: "Saving…"))"
