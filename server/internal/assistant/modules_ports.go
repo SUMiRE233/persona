@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
@@ -27,7 +28,8 @@ import (
 // modulePorts wires the narrow core ports (modapi.Ports) this Service serves to loaded modules.
 func (s *Service) modulePorts() modapi.Ports {
 	return modapi.Ports{
-		Tasks:    briefTaskPort{s: s, CardPort: overviewdigest.NewCardPort(s, func() overviewdigest.CardSettings { return s.store() })},
+		Tasks: briefTaskPort{s: s, CardPort: overviewdigest.NewCardPort(s, func() overviewdigest.CardSettings { return s.store() }),
+			BriefingPort: topicprogress.NewBriefingPort(s.schedule().TaskSpace, s.store, s.logf, conversationTopicJourneyReader(s), s.id)},
 		Todos:    briefTodoPort{s: s},
 		Inbox:    briefInboxPort{s: s},
 		Later:    briefLaterPort{s: s},
@@ -60,6 +62,7 @@ func fromBriefBoardRow(r modapi.BriefBoardRow) boardRow {
 type briefTaskPort struct {
 	s *Service
 	overviewdigest.CardPort
+	topicprogress.BriefingPort
 }
 
 func (p briefTaskPort) BotLang(ctx context.Context) string          { return string(p.s.botLang(ctx)) }
@@ -503,7 +506,7 @@ func (s *Service) secondOpinionDecisionInput(ctx context.Context, t Todo) assist
 	}
 	if t.Supervision != nil {
 		for _, r := range t.Supervision.Reviews {
-			in.Reviews = append(in.Reviews, assistantwire.SecondOpinionDecisionReviewInput{Verdict: r.Verdict, Note: r.Note, At: r.At})
+			in.Reviews = append(in.Reviews, assistantwire.SecondOpinionDecisionReviewInput{Verdict: r.Verdict, Note: r.Note, Reason: r.Reason, At: r.At})
 		}
 	}
 	return in
