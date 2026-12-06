@@ -22,6 +22,7 @@ export interface DueBucketItemMeta {
   readonly hasDue: boolean;
   readonly done: boolean;
   readonly failedStart: boolean;
+  readonly someday?: boolean;
   readonly dueAtMs: number;
   readonly dueEndMs: number;
 }
@@ -108,7 +109,7 @@ export function projectDueBuckets(
       seen.add(id);
       ids.push(id);
       bucketedIds.push(id);
-      if (!item.hasDue && (!item.done || item.failedStart)) {
+      if (!item.hasDue && !item.someday && (!item.done || item.failedStart)) {
         undatedIds.push(id);
       }
     }
@@ -122,13 +123,6 @@ export function projectDueBuckets(
       displayCount,
       ids
     });
-  }
-
-  for (const item of items) {
-    if (!item.id || seen.has(item.id)) continue;
-    if (!item.hasDue && (!item.done || item.failedStart)) {
-      undatedIds.push(item.id);
-    }
   }
 
   return {
@@ -166,7 +160,7 @@ export function projectFallbackDueBuckets(
   const laterUndated: DueBucketItemMeta[] = [];
 
   for (const item of items) {
-    if (!item.id || (item.done && !item.failedStart)) continue;
+    if (!item.id || item.someday || (item.done && !item.failedStart)) continue;
     if (!item.hasDue || !Number.isFinite(item.dueEndMs)) {
       laterUndated.push(item);
       continue;

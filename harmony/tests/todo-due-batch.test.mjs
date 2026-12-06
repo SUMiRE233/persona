@@ -235,11 +235,12 @@ test('projectDueBuckets consumes hub due groups in hub order, honors counts, ski
   assert.equal(dueBucketTitleKey('later'), 'todo_due_group_later');
 
   const items = [
-    { id: 't_later_undated_2', hasDue: false, done: false, failedStart: false, dueAtMs: Number.NaN, dueEndMs: Number.NaN },
-    { id: 't_overdue_1', hasDue: true, done: false, failedStart: false, dueAtMs: 1000, dueEndMs: 1000 },
-    { id: 't_later_dated', hasDue: true, done: false, failedStart: false, dueAtMs: 5000, dueEndMs: 5000 },
-    { id: 't_later_undated_1', hasDue: false, done: false, failedStart: false, dueAtMs: Number.NaN, dueEndMs: Number.NaN },
-    { id: 't_done_excluded', hasDue: false, done: true, failedStart: false, dueAtMs: Number.NaN, dueEndMs: Number.NaN }
+    { id: 't_later_undated_2', hasDue: false, done: false, failedStart: false, someday: false, dueAtMs: Number.NaN, dueEndMs: Number.NaN },
+    { id: 't_overdue_1', hasDue: true, done: false, failedStart: false, someday: false, dueAtMs: 1000, dueEndMs: 1000 },
+    { id: 't_later_dated', hasDue: true, done: false, failedStart: false, someday: false, dueAtMs: 5000, dueEndMs: 5000 },
+    { id: 't_later_undated_1', hasDue: false, done: false, failedStart: false, someday: false, dueAtMs: Number.NaN, dueEndMs: Number.NaN },
+    { id: 't_someday_unbucketed', hasDue: false, done: false, failedStart: false, someday: true, dueAtMs: Number.NaN, dueEndMs: Number.NaN },
+    { id: 't_done_excluded', hasDue: false, done: true, failedStart: false, someday: false, dueAtMs: Number.NaN, dueEndMs: Number.NaN }
   ];
 
   const groups = [
@@ -276,6 +277,11 @@ test('projectDueBuckets consumes hub due groups in hub order, honors counts, ski
   const narrowed = projectDueBuckets(groups, TODO_BOARD_DUE_KEYS, items, true);
   assert.equal(narrowed.buckets[0].displayCount, 1);
   assert.equal(narrowed.buckets[1].displayCount, 3);
+
+  // Fallback projection must also exclude someday items from buckets and undatedCount.
+  const fallback = projectFallbackDueBuckets(items, 500);
+  assert.deepEqual(fallback.undatedIds, ['t_later_undated_2', 't_later_undated_1']);
+  assert.equal(fallback.undatedCount, 2);
 });
 
 test('projectFallbackDueBuckets cleanly buckets older-hub items when board.due is omitted', () => {
@@ -377,6 +383,7 @@ test('TodoWorkspace loads board.due, supports due group fallback on older hubs, 
     makeTodoRow('t_today', { title: 'Review PR', due_date: '2026-12-06' }),
     makeTodoRow('t_later', { title: 'Plan Q1', due_date: '2026-12-20' }),
     makeTodoRow('t_undated', { title: 'Loose idea' }),
+    makeTodoRow('t_someday', { title: 'Someday idea', hub_view: { section: 'someday', rank: 0, phase: 'open' }, wait: { kind: 'parked' } }),
     makeTodoRow('t_done', { title: 'Finished', done_at: '2026-12-05T10:00:00Z' })
   ];
   const boardDue = {
@@ -399,6 +406,7 @@ test('TodoWorkspace loads board.due, supports due group fallback on older hubs, 
   assert.equal(ws.hasDueBuckets(), true);
   assert.equal(ws.groupBy, 'due');
   assert.equal(ws.effectiveGroup(), 'due');
+  // Must count ONLY board open undated item ('t_undated'), excluding 't_someday' and 't_done'.
   assert.equal(ws.dueUndatedCount(Date.parse('2026-12-06T10:00:00Z')), 1);
 
   const secs = ws.sections(Date.parse('2026-12-06T10:00:00Z'));
@@ -537,6 +545,91 @@ test('TodoWorkspace batch delete holds rows for Undo, restores on release, and r
   ws.close();
 });
 
+test('TodoWorkspace rescheduleById restores previous due_at and cleared due dates after upsert/refresh replaces item instances', async () => {
+  const todos = [
+    makeTodoRow('r_timed', { due_at: '2026-12-08T15:30:00.000Z' }),
+    makeTodoRow('r_undated', {})
+  ];
+  const harness = makeWorkspaceHarness(todos);
+  const ws = new TodoWorkspace();
+  await ws.open(harness.client, undefined, true);
+
+  const originalTimed = ws.items.find((t) => t.id === 'r_timed');
+  const originalUndated = ws.items.find((t) => t.id === 'r_undated');
+  const prevTimed = { at: originalTimed.dueAt, day: originalTimed.dueDate, clear: false };
+  const prevUndated = { at: originalUndated.dueAt, day: originalUndated.dueDate, clear: true };
+
+  // Reschedule both items; upsert inside reschedule() replaces the TodoWorkspaceItem instances in ws.items.
+  assert.equal(await ws.reschedule(originalTimed, { at: '', day: '', clear: true }), true);
+  assert.equal(await ws.reschedule(originalUndated, { at: '', day: '2026-12-12' }), true);
+  assert.notStrictEqual(ws.findLiveItem('r_timed', 'work'), originalTimed);
+
+  // Trigger full refresh() which replaces all items again before Undo runs.
+  await ws.refresh();
+
+  // Calling reschedule(staleRef, ...) fails canMove() because staleRef !== live instance in ws.items,
+  // whereas rescheduleById resolves the live instance and restores exact prior due dates!
+  assert.equal(await ws.reschedule(originalTimed, prevTimed, true), false);
+  assert.equal(await ws.rescheduleById('r_timed', 'work', prevTimed, true), true);
+  assert.equal(await ws.rescheduleById('r_undated', 'work', prevUndated, true), true);
+
+  const restoredTimed = ws.findLiveItem('r_timed', 'work');
+  const restoredUndated = ws.findLiveItem('r_undated', 'work');
+  assert.equal(Date.parse(restoredTimed.dueAt), Date.parse('2026-12-08T15:30:00.000Z'));
+  assert.equal(restoredTimed.dueDate, '');
+  assert.equal(restoredUndated.dueAt, '');
+  assert.equal(restoredUndated.dueDate, '');
+  ws.close();
+});
+
+test('TodoWorkspace detached batch delete flushes cleanly after close and aborts on generation/scope/profile change', async () => {
+  const todos = [
+    makeTodoRow('x_1', { due_date: '2026-12-06' }),
+    makeTodoRow('x_2', { due_date: '2026-12-07' })
+  ];
+  const harness = makeWorkspaceHarness(todos);
+  const ws = new TodoWorkspace();
+  await ws.open(harness.client, undefined, true);
+
+  // Captured owner survives ws.close() (simulating aboutToDisappear flushing confirmed deletes).
+  const owner = ws.captureBatchOwner();
+  assert.ok(owner);
+  ws.close();
+  assert.equal(ws.active, false);
+
+  const flushed = await TodoWorkspace.commitDetachedBatchDelete(owner, [
+    { id: 'x_1', manager: 'work' }
+  ]);
+  assert.equal(flushed.deleted, 1);
+  assert.equal(flushed.failed, 0);
+  assert.equal(flushed.aborted, false);
+  assert.deepEqual(harness.state.todos.map((t) => t.id), ['x_2']);
+
+  // Once connectionGeneration, scope, or profile.id changes, detached delete MUST abort before sending DELETE.
+  harness.state.generation = 2;
+  assert.equal(TodoWorkspace.ownsDetachedOwner(owner), false);
+  const abortedOnGen = await TodoWorkspace.commitDetachedBatchDelete(owner, [
+    { id: 'x_2', manager: 'work' }
+  ]);
+  assert.equal(abortedOnGen.aborted, true);
+  assert.equal(abortedOnGen.deleted, 0);
+  assert.deepEqual(harness.state.todos.map((t) => t.id), ['x_2']);
+
+  harness.state.generation = 1;
+  harness.client.profile.id = 'profile-2';
+  assert.equal(TodoWorkspace.ownsDetachedOwner(owner), false);
+  const abortedOnProfile = await TodoWorkspace.commitDetachedBatchDelete(owner, [
+    { id: 'x_2', manager: 'work' }
+  ]);
+  assert.equal(abortedOnProfile.aborted, true);
+  assert.equal(abortedOnProfile.deleted, 0);
+  assert.deepEqual(harness.state.todos.map((t) => t.id), ['x_2']);
+
+  harness.client.profile.id = 'profile-1';
+  harness.state.scope = 'hub:other';
+  assert.equal(TodoWorkspace.ownsDetachedOwner(owner), false);
+});
+
 // ── 3. BatchSelection State Transitions, Eligibility & Summary Math ──────────
 
 test('BatchSelection exposes canDelete, canClearDue, date preservation, clear target, and outcome summary', () => {
@@ -673,13 +766,21 @@ test('TodoWorkspacePage wires due group order, overdue danger tint, undated foot
   assert.match(page, /if \(key==='overdue'\) return Colors\.danger;/);
   assert.match(page, /binding\.value\.key === 'overdue' \? Colors\.danger/);
 
-  // Undated footer rendered conditionally in due mode
-  assert.match(page, /if \(this\.dueMode\(\) && this\.sectionBindings\.length > 0 && this\.workspace\.dueUndatedCount/);
+  // Undated footer computed once per binding sync and rendered conditionally in due mode
+  assert.match(page, /this\.dueUndatedTotal = this\.dueMode\(\) && next\.length > 0/);
+  assert.match(page, /if \(this\.dueMode\(\) && this\.dueUndatedTotal > 0\)/);
   assert.match(page, /\.id\('todos\.due\.undated_footer'\)/);
 
-  // Boundary timer + held delete timer lifecycle cleanup in aboutToDisappear & backgrounding
-  assert.match(page, /aboutToDisappear\(\): void \{[\s\S]*this\.clearDueBoundaryTimer\(\);[\s\S]*this\.cancelBatchDeleteTimer\(true\);/);
-  assert.match(page, /@Monitor\('workspace\.boardDue', 'visible', 'model\.connected', 'tasksKernelSplitTab'\)/);
+  // Boundary timer gated on dueMode + groupBy monitor; profileChanged & aboutToDisappear clean held delete timers & toasts
+  assert.match(page, /aboutToDisappear\(\): void \{[\s\S]*this\.clearDueBoundaryTimer\(\);[\s\S]*this\.flushPendingBatchDeletesOnDisappear\(\);/);
+  assert.match(page, /profileChanged\(\): void \{[\s\S]*this\.cancelBatchDeleteTimer\(true, true\);[\s\S]*this\.batchSelection = exitBatchSelection\(\);[\s\S]*this\.clearDueBoundaryTimer\(\);/);
+  assert.match(page, /!this\.dueMode\(\) \|\| !boundary/);
+  assert.match(page, /@Monitor\('workspace\.boardDue', 'workspace\.groupBy', 'visible', 'model\.connected', 'tasksKernelSplitTab'\)/);
+
+  // Live (id, manager) reschedule Undo + ownership checks across dialog/batch operations
+  assert.match(page, /rescheduleById\(entry\.id, entry\.manager, entry\.previous, true\)/);
+  assert.match(page, /this\.model\.owns\(generation, scope\)/);
+  assert.match(page, /selectAllBatchItems\(failedIds\)/);
 
   // Batch delete action + AlertDialog confirmation + Undo toast
   assert.match(page, /id:\s*'delete'[\s\S]*destructive:\s*true/);

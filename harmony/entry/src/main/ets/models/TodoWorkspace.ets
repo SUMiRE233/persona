@@ -17,7 +17,7 @@ import {
 } from '../core/TodoDueBuckets';
 import { type TodoWait, type TodoWaitContact, type TodoWaitPRBlocker, parseTodoWaitKind, parseTodoWaitPRBlocker } from './TodoWaitWire';
 import type { TodoPhonePlacement } from './TodoPhoneSections';
-import { TODO_PHONE_SECTIONS, TodoPhoneRowContext, TodoPhoneSections, phoneTodoSeenCanFile, phoneTodoTitle } from './TodoPhoneSections';
+import { TODO_PHONE_SECTIONS, TodoPhoneRowContext, TodoPhoneSections, isTodoCancelled, phoneTodoSeenCanFile, phoneTodoTitle } from './TodoPhoneSections';
 import type {
   KanbanBoardMode,
   KanbanBoardQuery,
@@ -397,6 +397,23 @@ export class TodoWorkspaceGroup {
 
   get lead(): TodoWorkspaceItem { return this.members[0] || new TodoWorkspaceItem(); }
   related(): TodoWorkspaceItem[] { return this.members.slice(1); }
+}
+
+export interface TodoBatchTargetRef {
+  readonly id: string;
+  readonly manager: string;
+}
+
+export interface TodoDetachedOwner {
+  readonly root: ClientModel;
+  readonly client: ClientModel;
+  readonly repo: HubRepository;
+  readonly rootGeneration: number;
+  readonly rootScope: string;
+  readonly generation: number;
+  readonly scope: string;
+  readonly groupId: string;
+  readonly managerId: string;
 }
 
 export interface BatchDeleteResult {
@@ -907,6 +924,44 @@ export class TodoWorkspace {
       !Wire.bool(data,'read_only',Wire.bool(data,'readonly')) && (!Wire.has(data,'can_write') || Wire.bool(data,'can_write'));
   }
 
+  ownerManagerId(): string {
+    return this.managerId;
+  }
+
+  findLiveItem(id: string, manager: string = ''): TodoWorkspaceItem | undefined {
+    const cleanId = (id || '').trim();
+    const targetManager = (manager || this.managerId || '').trim();
+    if (!cleanId) return undefined;
+    return this.items.find((item: TodoWorkspaceItem) =>
+      item.id === cleanId && (item.manager || this.managerId) === targetManager
+    );
+  }
+
+  captureBatchOwner(): TodoDetachedOwner | undefined {
+    const owner = this.capture(undefined);
+    if (!owner) return undefined;
+    return {
+      root: owner.root,
+      client: owner.client,
+      repo: owner.repo,
+      rootGeneration: owner.rootGeneration,
+      rootScope: owner.rootScope,
+      generation: owner.generation,
+      scope: owner.scope,
+      groupId: owner.groupId,
+      managerId: owner.managerId
+    };
+  }
+
+  static ownsDetachedOwner(owner: TodoDetachedOwner): boolean {
+    if (owner.root.connectionGeneration() !== owner.rootGeneration || owner.root.scope() !== owner.rootScope ||
+      owner.client.connectionGeneration() !== owner.generation || owner.client.scope() !== owner.scope ||
+      owner.root.profile.id !== owner.groupId || !owner.root.connected || !owner.client.connected) {
+      return false;
+    }
+    try { return owner.client.repo() === owner.repo; } catch (_) { return false; }
+  }
+
   canDelete(todo: TodoWorkspaceItem): boolean {
     const data = todo.data();
     return !!todo.id && !todo.id.startsWith('todo_od_') && !this.saving && !!this.capture(todo) && this.items.includes(todo) &&
@@ -984,6 +1039,15 @@ export class TodoWorkspace {
       this.undoTodo=undo ? '' : todo.id; this.movedManager=owner.managerId; this.movedFrom=old; this.movedTo=due; return true;
     } catch (failure) { if (current()) this.error=this.errorCode(failure as Error); return false;
     } finally { if (this.moveRevision===run) this.movingItem=undefined; }
+  }
+
+  async rescheduleById(id: string, manager: string, due: TodoCalendarDue, undo: boolean = false): Promise<boolean> {
+    const live = this.findLiveItem(id, manager);
+    if (!live) {
+      this.error = 'todo_gone';
+      return false;
+    }
+    return this.reschedule(live, due, undo);
   }
 
   movedItem():TodoWorkspaceItem|undefined {
@@ -1136,7 +1200,7 @@ export class TodoWorkspace {
     return client.connectionGeneration() === this.rootGeneration && client.scope() === this.rootScope;
   }
 
-  private errorCode(error: Error): string {
+  static errorCodeOf(error: Error): string {
     if (error instanceof HttpFailure) {
       if (error.resultPending) return 'todo_write_pending';
       if (error.resultUnknown) return 'todo_write_unknown';
@@ -1145,6 +1209,10 @@ export class TodoWorkspace {
       if (error.status === 409 || error.status === 410) return 'request_updated';
     }
     return error.message === 'offline' ? 'offline' : 'failed';
+  }
+
+  private errorCode(error: Error): string {
+    return TodoWorkspace.errorCodeOf(error);
   }
 
   refresh(): Promise<void> {
@@ -1746,6 +1814,40 @@ export class TodoWorkspace {
     return { deleted, failed, aborted, lastError };
   }
 
+  static async commitDetachedBatchDelete(
+    owner: TodoDetachedOwner,
+    targets: readonly TodoBatchTargetRef[]
+  ): Promise<BatchDeleteResult> {
+    let deleted = 0;
+    let failed = 0;
+    let aborted = false;
+    let lastError = '';
+    for (const target of targets) {
+      if (!TodoWorkspace.ownsDetachedOwner(owner)) {
+        aborted = true;
+        break;
+      }
+      const path = '/api/v1/todos/' + pathPart(target.id) + managerQuery(target.manager || owner.managerId);
+      if (owner.client.operationBlocked(path)) {
+        failed++;
+        lastError = 'todo_write_pending';
+        continue;
+      }
+      try {
+        await owner.repo.call(path, 'DELETE', Wire.payload([], []), '', (): boolean => TodoWorkspace.ownsDetachedOwner(owner));
+        deleted++;
+      } catch (failure) {
+        if (!TodoWorkspace.ownsDetachedOwner(owner)) {
+          aborted = true;
+          break;
+        }
+        failed++;
+        lastError = TodoWorkspace.errorCodeOf(failure as Error);
+      }
+    }
+    return { deleted, failed, aborted, lastError };
+  }
+
   async linkAgent(todo: TodoWorkspaceItem, session: ResourceRow): Promise<boolean> {
     if (this.rejectGoneTarget(todo)) return false;
     const owner = this.capture(todo);
@@ -2074,11 +2176,21 @@ export class TodoWorkspace {
       const endMs = Number.isFinite(atMs)
         ? atMs
         : (Number.isFinite(dayMs) ? new Date(dayMs).setHours(23, 59, 59, 999) + 1 : Number.NaN);
+      const raw = item.data();
+      const cancelled = isTodoCancelled(item);
+      const reviewState = Wire.text(item.supervision, 'state');
+      const someday = cancelled ||
+        item.hubView?.section === 'someday' ||
+        item.hubView?.phase === 'done' ||
+        reviewState === 'parked' ||
+        item.wait?.kind === 'parked' ||
+        Wire.bool(raw, 'someday');
       return {
         id: item.id,
         hasDue: !!item.dueAt || !!item.dueDate,
-        done: item.isDone(),
+        done: item.isDone() || cancelled,
         failedStart: !!item.startError,
+        someday,
         dueAtMs: Number.isFinite(atMs) ? atMs : dayMs,
         dueEndMs: endMs
       };
@@ -2144,7 +2256,7 @@ export class TodoWorkspace {
     const doneRows: TodoWorkspaceGroup[] = [];
     for (const item of visible) {
       if (drawn.has(item.id)) continue;
-      if (item.isDone() && !item.startError) {
+      if ((item.isDone() || isTodoCancelled(item)) && !item.startError) {
         const identity = JSON.stringify([item.manager || this.managerId, item.id]);
         const group = new TodoWorkspaceGroup(identity, '', this.state(item), [item]);
         group.phone = directory.rowContext(item, placements.get(item));
