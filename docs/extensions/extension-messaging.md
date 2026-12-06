@@ -45,6 +45,14 @@ The owner can annotate an Agent's answer (comment, critique, evidence or objecti
 and send it back to its author in one step (`POST /api/v1/collab/groups/{id}/messages/{msg}/request-revision`): an
 explicit @ of the author as a reply to the message, so the author's turn names the message as `msg_id@revision` with
 its run and only that revision's annotations.
+**Roundtables from a Feishu topic** (#24839, `server/internal/extmgr/collab_lark.go`): with the Feishu liaison on
+(`PUT /api/v1/settings/collab/lark` `{"enabled": true, "template_group_id": "<group>"}`, off by default, from one of the
+owner's own devices, the template needing a chair and another speaking Agent), the owner's `@bot /roundtable <topic>`
+(or `/圆桌`) in a Feishu group opens a chaired roundtable in the collab group bound to that topic (chat and root <!-- i18n-ignore -->
+message), made from the template on first use and reused on every later trigger in the topic. Each Agent's statement
+and the chair's summary go back into the topic as a reply in thread from the hub's one bot, prefixed `【name】`; the <!-- i18n-ignore -->
+owner's own messages, system lines, relay drafts and late replies stay in the hub, as does everything while the
+liaison is off, from a group no topic is bound to, or for a blocked chat. See [bots.md](bots.md#roundtables-from-a-topic).
 
 ## 2. Manifest
 

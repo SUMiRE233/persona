@@ -517,6 +517,27 @@ A group message never changes where the owner's pushes go: the DM's chat id (`ow
 - **Reporting back.** Web Settings › Connectors › Lark Bot previews a short result for ten minutes by default. **Reply timing for the original group** sets the preview window for new replies. Choose **Immediately** to send as soon as the result is ready or choose **10 min** to restore the default. **Reply with the complete final answer** lets the original group see the task's full answer, including its paragraphs and links. Anyone in that group can read it. Turn it off to return to short results and stop pending full answers from being sent while it is off. With a positive wait, the owner can cancel by sending `/noreply` in the preview's topic or replying to the preview in the private chat. Details: [Where it came from](../assistant/todos.md#where-it-came-from).
 - **Later channels.** `openFromElsewhere` takes a `Source` (channel, chat and message of the request, the words, the quoted text) and does not care who received the request: the bot's gate is the first caller. A channel that sees the owner's own chats as the owner (an extension; the bot is usually not a member of those chats) can hand the same `Source` over the bus once a bus method for it exists, and tell the outcome back itself: a channel is added to `sourceChannels` and to `sendSourceReport` in `assistant/todo_source.go`, and until then a request from it is refused when it comes, so that no to-do is opened that cannot answer.
 
+### Roundtables from a topic
+
+(#24839, RFC #18605) The owner can seat several Agents at one table without giving each a bot: the hub's one bot is
+the liaison. It is off by default; Settings › Messages › Group collaboration turns it on and picks the template group
+whose Agents (a chair and at least one other) sit at every table opened from Feishu.
+
+- **What the hub takes** (`botCollabRoundtable`, `extmgr/collab_lark.go`, before the topic and `/ai` gates of
+  `botGroupMessage`): the paired owner's text or rich-text message (not a merged forward) in a group chat that is not
+  blocked, which @-mentions the bot (told by its open id) and whose words, the bot's @ taken off, start with
+  `/roundtable <topic>` or `/圆桌 <topic>` as a word. Anything else goes on exactly as before: ordinary chat, an @ of <!-- i18n-ignore -->
+  the bot without the command, the command without the @, someone else's message.
+- **Binding**: the topic is the chat and its root message (`root_id`, else the message itself). The first trigger
+  makes a collab group from the template and binds the topic to it (`collab.lark` in the settings table, the last 500
+  topics); every later trigger in the topic opens the next roundtable in the same group. Audited as
+  `bot_collab_roundtable` (chat, group, whether it was made now; never the words).
+- **What the bot writes there**: a note under the trigger, then each Agent's statement and the chair's summary, one
+  at a time in the order said, as replies in the root message's thread, prefixed `【name】` and clipped to 6000 <!-- i18n-ignore -->
+  characters. A reply whose root is gone is dropped, never sent into the chat (`no_detour`). The owner's own messages,
+  system lines, relay drafts, replies that came back after a takeover and edits stay in the hub, and nothing at all
+  leaves while the liaison is off, for a group no topic is bound to, or for a chat on the blocklist.
+
 ### Reading a group with /read
 
 (#11803) Alert and problem groups are where questions come up, and the question is usually about what was said there: an alert's cards, someone's screenshot, a log file. `/read` brings that history in. With `read_group` on, the owner writes `@bot /read <task>` (Chinese alias `/读群`; a full-width slash and any case count) in any group the bot is in, opted in or not, in a topic or not. The main chat reads the group as the owner, downloads its images and files and does the task with them. The answer comes to the owner's DM first, and goes under that message (in its topic when it was asked in one) only when the owner presses **Post to group** (#14437, "The owner looks first" below); with `read_group_direct` on it goes there straight away. Unlike `/ai`, the work does not move to the home topic group: the point is to answer in the group, on the spot, once the owner is happy with it.

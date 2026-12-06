@@ -1,0 +1,291 @@
+package extmgr
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/collabwire"
+)
+
+// The Feishu liaison (collab_lark.go, #24839): the owner's explicit "@bot /roundtable" opens a roundtable in the collab
+// group bound to the topic, and the Agents' words come back into the topic from the same bot, 【name】 first. All ids
+// and names are placeholders.
+
+const (
+	larkRoundChat = "oc_round"
+	larkTopicRoot = "om_root"
+)
+
+// fakeCollabTransport answers every turn at once with the member's name.
+type fakeCollabTransport struct {
+	mu    sync.Mutex
+	turns []string
+}
+
+func (f *fakeCollabTransport) DispatchTurn(_ context.Context, req collabwire.TurnDispatchRequest) (collabwire.TurnDispatchOutput, error) {
+	f.mu.Lock()
+	f.turns = append(f.turns, string(req.Member.ParticipantID))
+	f.mu.Unlock()
+	return collabwire.TurnDispatchOutput{Text: "view of " + req.Member.DisplayName, Tokens: 10}, nil
+}
+
+type larkWorld struct {
+	*botWorld
+	mux   http.Handler
+	tok   string
+	tr    *fakeCollabTransport
+	tplID string
+}
+
+// newLarkWorld is a paired bot with group collaboration on and a template of a chair and two speakers; liaison says
+// whether the Feishu liaison is turned on with it.
+func newLarkWorld(t *testing.T, liaison bool) *larkWorld {
+	t.Helper()
+	w := newBotWorld(t)
+	w.pair(t)
+	tr := &fakeCollabTransport{}
+	w.h.collab.transport = tr
+	t.Cleanup(w.h.stopCollab)
+	lw := &larkWorld{botWorld: w, mux: w.h.routes(), tok: deviceToken("phone-lark", roleFull), tr: tr}
+	if code, out := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab", lw.tok, `{"enabled":true}`); code != http.StatusOK {
+		t.Fatalf("collab on: %d %v", code, out)
+	}
+	code, created := call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups", lw.tok, `{"name":"Panel","members":[
+		{"participant_id":"host","display_name":"Host","kind":"persona_agent","role":"chair",
+		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-host"}},
+		{"participant_id":"claude","display_name":"Claude","kind":"coding_agent","role":"member",
+		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-claude"}},
+		{"participant_id":"codex","display_name":"Codex","kind":"coding_agent","role":"member",
+		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-codex"}}]}`)
+	if code != http.StatusCreated {
+		t.Fatalf("template: %d %v", code, created)
+	}
+	lw.tplID = created["group"].(map[string]any)["id"].(string)
+	if liaison {
+		lw.liaison(t, true)
+	}
+	return lw
+}
+
+func (lw *larkWorld) liaison(t *testing.T, on bool) {
+	t.Helper()
+	body := fmt.Sprintf(`{"enabled":%v,"template_group_id":%q}`, on, lw.tplID)
+	if code, out := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab/lark", lw.tok, body); code != http.StatusOK || out["enabled"] != on {
+		t.Fatalf("liaison %v: %d %v", on, code, out)
+	}
+}
+
+func (lw *larkWorld) groups(t *testing.T) int {
+	t.Helper()
+	_, out := call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups", lw.tok, "")
+	return len(out["groups"].([]any))
+}
+
+// roundtableEvent is the owner's (or from's) message in the topic of larkTopicRoot; id == larkTopicRoot is the topic's
+// first message.
+func roundtableEvent(id, from, text string, mentions []map[string]any) []byte {
+	extra := map[string]any{"chat_type": "group", "chat_id": larkRoundChat, "thread_id": "omt_round"}
+	if id != larkTopicRoot {
+		extra["root_id"] = larkTopicRoot
+	}
+	if mentions != nil {
+		extra["mentions"] = mentions
+	}
+	return botMessageEvent(id, from, "text", textContent(text), extra)
+}
+
+func (lw *larkWorld) settle(t *testing.T) {
+	t.Helper()
+	lw.h.collab.mu.Lock()
+	x := lw.h.collab.executor
+	lw.h.collab.mu.Unlock()
+	if x != nil {
+		x.Wait()
+	}
+	eventually(t, 5*time.Second, "the liaison's queue drained", lw.h.collabLarkIdle)
+}
+
+// bound is the collab group of the one topic bound so far.
+func (lw *larkWorld) bound(t *testing.T) collabLarkBinding {
+	t.Helper()
+	lw.h.collabLark.mu.Lock()
+	defer lw.h.collabLark.mu.Unlock()
+	if n := len(lw.h.collabLark.state.Bindings); n != 1 {
+		t.Fatalf("%d topics bound, want 1: %+v", n, lw.h.collabLark.state.Bindings)
+	}
+	return lw.h.collabLark.state.Bindings[0]
+}
+
+// The owner's explicit @bot /圆桌 opens a roundtable; the Agents' statements come back into the topic, in its thread,
+// from the same bot, 【name】 first; a second trigger in the same topic uses the same group.
+func TestCollabLarkOwnerOpensARoundtableInTheTopicsGroup(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	before := lw.groups(t)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /圆桌 下季度的发布节奏", atBot))
+	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "Claude", "Codex", `"reply_in_thread":true`)
+	lw.settle(t)
+	b := lw.bound(t)
+	if b.ChatID != larkRoundChat || b.RootID != larkTopicRoot || lw.groups(t) != before+1 {
+		t.Fatalf("binding %+v, groups %d → %d", b, before, lw.groups(t))
+	}
+	for _, name := range []string{"Claude", "Codex"} {
+		call := lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "【"+name+"】view of "+name)
+		if !strings.Contains(call, `"reply_in_thread":true`) {
+			t.Fatalf("%s's statement is not in the topic's thread: %s", name, call)
+		}
+	}
+	if n := lw.api.count("【Claude】view of Claude"); n != 1 {
+		t.Fatalf("Claude's statement was posted %d times", n)
+	}
+	// The run's own group, not the template, holds the statements.
+	_, detail := call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups/"+string(b.GroupID), lw.tok, "")
+	if run, _ := detail["runs"].([]any); len(run) != 1 {
+		t.Fatalf("runs in the bound group: %v", detail["runs"])
+	}
+
+	// The same topic, later: the same group, never a second one.
+	_, _ = call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+string(b.GroupID)+"/takeover", lw.tok, `{"reason":"next"}`)
+	lw.send(t, roundtableEvent("om_again", "ou_me", "@_user_1 /roundtable second pass", atBot))
+	lw.api.find(t, "/open-apis/im/v1/messages/om_again/reply")
+	lw.settle(t)
+	if again := lw.bound(t); again != b || lw.groups(t) != before+1 {
+		t.Fatalf("the topic moved to %+v (was %+v), groups %d", again, b, lw.groups(t))
+	}
+	_, detail = call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups/"+string(b.GroupID), lw.tok, "")
+	if runs, _ := detail["runs"].([]any); len(runs) != 2 {
+		t.Fatalf("the second roundtable did not open in the bound group: %v", detail["runs"])
+	}
+}
+
+// Chatter never opens one: no @ of the bot, an @ without the command, the command without the @, someone else's
+// message, a forward-looking word that only starts like the command, and the liaison turned off.
+func TestCollabLarkChatterDoesNotTrigger(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	otherAt := []map[string]any{{"key": "@_user_1", "id": map[string]any{"open_id": "ou_someone"}, "name": "Someone"}}
+	cases := []struct {
+		name, id, from, text string
+		mentions             []map[string]any
+	}{
+		{"plain chat", "om_c1", "ou_me", "我们聊聊发布节奏吧", nil},
+		{"the bot without the command", "om_c2", "ou_me", "@_user_1 你觉得呢", atBot},
+		{"the command without the bot", "om_c3", "ou_me", "/圆桌 发布节奏", nil},
+		{"the command at someone else", "om_c4", "ou_me", "@_user_1 /roundtable release", otherAt},
+		{"the command not first", "om_c5", "ou_me", "@_user_1 please /roundtable release", atBot},
+		{"a longer word", "om_c6", "ou_me", "@_user_1 /roundtables release", atBot},
+		{"no topic", "om_c7", "ou_me", "@_user_1 /圆桌", atBot},
+		{"someone else", "om_c8", "ou_stranger", "@_user_1 /圆桌 发布节奏", atBot},
+	}
+	before := lw.groups(t)
+	for _, c := range cases {
+		lw.send(t, roundtableEvent(c.id, c.from, c.text, c.mentions))
+	}
+	lw.liaison(t, false)
+	lw.send(t, roundtableEvent("om_off", "ou_me", "@_user_1 /圆桌 发布节奏", atBot))
+	// The owner's /ai from the same chat still goes through as before: it is handed to the assistant, so every
+	// message before it has been through the bot too.
+	lw.send(t, roundtableEvent("om_marker", "ou_me", "@_user_1 /ai marker", atBot))
+	eventually(t, 5*time.Second, "the marker handed", func() bool {
+		got := lw.handed()
+		return len(got) > 0 && got[len(got)-1] == "om_marker"
+	})
+	lw.settle(t)
+	if n := lw.groups(t); n != before {
+		t.Fatalf("chatter made %d group(s)", n-before)
+	}
+	lw.h.collabLark.mu.Lock()
+	n := len(lw.h.collabLark.state.Bindings)
+	lw.h.collabLark.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("chatter bound %d topic(s)", n)
+	}
+	for _, c := range append(cases, struct {
+		name, id, from, text string
+		mentions             []map[string]any
+	}{name: "liaison off", id: "om_off"}) {
+		if lw.api.count("/open-apis/im/v1/messages/"+c.id+"/reply") != 0 {
+			t.Fatalf("%s: the bot answered", c.name)
+		}
+	}
+	if lw.api.count("【") != 0 {
+		t.Fatal("something was relayed into Feishu")
+	}
+}
+
+// Nothing leaves without the owner's say: a roundtable in a group no topic is bound to, a bound group's roundtable
+// after the liaison is turned off, and the owner's own words in a bound group stay in the hub.
+func TestCollabLarkRelaysNothingUnauthorized(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	// A roundtable in the template itself: no topic is bound to it.
+	if code, out := call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+lw.tplID+"/roundtable", lw.tok, `{"topic":"in the hub"}`); code != http.StatusOK {
+		t.Fatalf("roundtable: %d %v", code, out)
+	}
+	lw.settle(t)
+	if len(lw.tr.turns) == 0 {
+		t.Fatal("the template's roundtable never ran")
+	}
+	if n := lw.api.count("【"); n != 0 {
+		t.Fatalf("an unbound group's statements went to Feishu (%d)", n)
+	}
+
+	// Bind a topic, then turn the liaison off: the next roundtable there stays in the hub.
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable first", atBot))
+	lw.api.find(t, "【Claude】view of Claude")
+	lw.settle(t)
+	sent := lw.api.count("【")
+	b := lw.bound(t)
+	lw.liaison(t, false)
+	_, _ = call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+string(b.GroupID)+"/takeover", lw.tok, `{}`)
+	turns := len(lw.tr.turns)
+	if code, out := call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+string(b.GroupID)+"/roundtable", lw.tok, `{"topic":"after off"}`); code != http.StatusOK {
+		t.Fatalf("roundtable: %d %v", code, out)
+	}
+	lw.settle(t)
+	if len(lw.tr.turns) == turns {
+		t.Fatal("the second roundtable never ran")
+	}
+	if n := lw.api.count("【"); n != sent {
+		t.Fatalf("%d statement(s) went to Feishu with the liaison off", n-sent)
+	}
+
+	// On again: the owner's own message in the bound group is not relayed.
+	lw.liaison(t, true)
+	if code, out := call(t, lw.mux, http.MethodPost, "/api/v1/messaging/collab/conversations/"+string(b.GroupID)+"/messages", lw.tok,
+		`{"client_id":"c-owner","text":"owner's private note"}`); code != http.StatusOK {
+		t.Fatalf("owner message: %d %v", code, out)
+	}
+	lw.settle(t)
+	if lw.api.count("owner's private note") != 0 {
+		t.Fatal("the owner's own words went to Feishu")
+	}
+}
+
+// Turning the liaison on needs a template that can hold a roundtable, and full access.
+func TestCollabLarkSettingChecksTheTemplate(t *testing.T) {
+	lw := newLarkWorld(t, false)
+	_, out := call(t, lw.mux, http.MethodGet, "/api/v1/settings/collab/lark", lw.tok, "")
+	if out["enabled"] != false {
+		t.Fatalf("default = %v, want off", out)
+	}
+	code, created := call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups", lw.tok, `{"name":"No chair","members":[
+		{"participant_id":"claude","display_name":"Claude","kind":"coding_agent","role":"member",
+		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-claude"}}]}`)
+	if code != http.StatusCreated {
+		t.Fatalf("group: %d %v", code, created)
+	}
+	noChair := created["group"].(map[string]any)["id"].(string)
+	for _, body := range []string{`{"enabled":true}`, `{"enabled":true,"template_group_id":"` + noChair + `"}`,
+		`{"enabled":true,"template_group_id":"grp_missing"}`, `{}`, `{"enabled":true,"other":1}`} {
+		if code, out := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab/lark", lw.tok, body); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %v", body, code, out)
+		}
+	}
+	watch := deviceToken("watch-lark", roleAnswer)
+	if code, _ := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab/lark", watch, `{"enabled":false}`); code != http.StatusForbidden {
+		t.Fatalf("an answer-only device changed it: %d", code)
+	}
+}

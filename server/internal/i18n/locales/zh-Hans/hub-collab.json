@@ -4,5 +4,10 @@
   "off": "群协作未开启。请在「设置 → 消息」中开启。",
   "unavailable": "群协作暂时不可用，请稍后再试。",
   "needs_device": "修改协作群需要使用你自己已登录的设备。",
-  "revision_request": "@{author} 请按上面的批注修改这条消息。"
+  "revision_request": "@{author} 请按上面的批注修改这条消息。",
+  "lark_value": "请检查飞书圆桌设置：开或关，以及模板群。",
+  "lark_template": "请先为飞书圆桌选一个模板群：需要一位主持人和至少一位其他 Agent（设置 → 消息）。",
+  "lark_busy": "这个话题里还有一场圆桌在进行。请等它结束，或在消息页里结束它。",
+  "lark_opened": "圆桌已开：{topic}\n参会：{members}。每个人的发言会依次回到这里。",
+  "lark_separator": "、"
 }
