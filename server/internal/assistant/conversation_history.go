@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -276,10 +277,13 @@ func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool
 	if sid == "" || s.conversationAvailable(ctx, machine, sid) != nil {
 		return false
 	}
+	cfg := s.settings(ctx)
+	if s.isShadowedAssistant(cfg, machine, sid) {
+		return false
+	}
 	if c, ok := s.historySession(ctx, machine, sid); ok {
 		return c.Assistant && c.PaneID == ""
 	}
-	cfg := s.settings(ctx)
 	return sid == cfg.Main && machine == cfg.mainRouteMachine()
 }
 
@@ -531,6 +535,7 @@ func (s *Service) historySharedRead(ctx context.Context, machine string, params 
 	}
 	sid, _ := params["session_id"].(string)
 	return s.history.reads.Do(ctx, s.runCtx(), string(key), machine+"\x00"+sid, func(readCtx context.Context) (read historyPage, err error) {
+		readCtx, _ = devicelist.LiveContext(readCtx)
 		err = s.historySource(readCtx, machine, DeviceSessionItems, params, &read)
 		return read, err
 	}, func(shared historyPage) historyPage {
@@ -560,6 +565,7 @@ func (s *Service) historyRememberLater(ctx context.Context, st conversationHisto
 	s.history.mu.Lock()
 	done := s.history.remembered
 	s.history.mu.Unlock()
+	ctx, _ = devicelist.LiveContext(ctx)
 	ctx = db.Background(context.WithoutCancel(ctx)) // historyRemember bounds itself and stops with the service; folds never edit items
 	go func() {
 		defer close(ended)
@@ -1110,7 +1116,7 @@ func (s *Service) historyLoop(ctx context.Context) {
 		if st := s.historyDB(ctx); st != nil {
 			s.historySweep(ctx, st)
 		} else if st, ok := s.store().(conversationHistoryStore); ok {
-			rows, _, err := s.logicalIndex()
+			rows, _, err := s.readLogicalIndex(false)
 			if err == nil && len(rows) > 0 {
 				syncCtx := context.WithValue(context.WithValue(ctx, logicalSourceKey{}, true), logicalHistoryOnlyKey{}, true)
 				s.historySweep(syncCtx, st)
@@ -1138,6 +1144,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 	if s.history.pressure.Holding(s.historyNow()) {
 		return // durable reads keep timing out: the sweep's reads and writes wait (histguard.Pressure)
 	}
+	cfg := s.settings(ctx)
 	for _, machine := range s.devices(ctx) {
 		if !machine.Online && !machine.Reachable {
 			continue
@@ -1166,7 +1173,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 			if ctx.Err() != nil {
 				return
 			}
-			if !c.Assistant || c.PaneID != "" || c.IsDeleted() {
+			if !c.Assistant || c.PaneID != "" || c.IsDeleted() || s.isShadowedAssistant(cfg, machine.ID, c.SessionID) {
 				continue
 			}
 			listed := searchKey{machine.ID, c.SessionID}
