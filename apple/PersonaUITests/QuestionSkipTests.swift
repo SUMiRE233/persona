@@ -103,11 +103,12 @@ final class QuestionSkipTests: XCTestCase {
         XCTAssertFalse(app.buttons["interaction-handback"].exists, "Persona's own ask_user has no terminal to hand back to")
 
         tapSkip()
+        // The receipt is a toast of a moment: looked for first, before the checks that take their time.
+        XCTAssertTrue(app.staticTexts["已关闭提问，未回复"].firstMatch.waitForExistence(timeout: 10), "no closed-question receipt")
         XCTAssertTrue(app.staticTexts["这周先处理哪件事？"].waitForNonExistence(timeout: 10), "the card stayed after Skip:\n\(app.debugDescription)")
         waitForResolution("ix_ask_long", count: 1)
         let resolution = resolved("ix_ask_long").first?["resolution"] as? [String: Any]
         XCTAssertEqual(resolution as? NSDictionary, ["cancel": true])
-        XCTAssertTrue(app.staticTexts["已关闭提问，未回复"].firstMatch.waitForExistence(timeout: 3), "no closed-question receipt")
     }
 
     func testAgentSkipWorksAndKeepsTerminalHandoff() {

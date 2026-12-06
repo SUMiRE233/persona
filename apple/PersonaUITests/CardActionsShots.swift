@@ -131,6 +131,7 @@ final class CardActionsShots: XCTestCase {
             settle()
             shot("agent-cards-\(n)")
         }
-        menuShot(app.buttons["interaction-menu"].firstMatch, "agent-question-menu")
+        let menus = app.buttons.matching(identifier: "interaction-menu").allElementsBoundByIndex
+        if let menu = menus.first(where: { $0.isHittable }) { menuShot(menu, "agent-question-menu") }
     }
 }
