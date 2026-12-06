@@ -770,12 +770,14 @@ func TestResolvePresetNamedReadonlyIncompatiblePairFailsClosed(t *testing.T) {
 		WithProtocols(launch.NewProtocolList([]launch.Protocol{pAnthropic}), launch.ManagedYes()).
 		WithCapabilities(
 			launch.NewModelFamilyList([]launch.ModelFamily{launch.ModelFamilyClaude()}),
+			launch.FastSpeedSupported(),
 			launch.ReadonlyEnforced(),
 		).Build())
 	rtAgy := domaintest.Ok(t, launch.NewRuntimeDeclBuilder(mustRuntime(t, "agy")).
 		WithProtocols(launch.NewProtocolList([]launch.Protocol{pGemini}), launch.ManagedYes()).
 		WithCapabilities(
 			launch.NewModelFamilyList([]launch.ModelFamily{launch.ModelFamilyGemini()}),
+			launch.FastSpeedUnsupported(),
 			launch.ReadonlyPromptOnly(),
 		).Build())
 
