@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // agy workers run in Allow all, as Claude Code's do: in a terminal pane nobody answers agy's own approval prompt, and
@@ -139,64 +137,51 @@ func TestAgyAllowsAllWhenLauncherDiscoveryUnavailable(t *testing.T) {
 		}
 	})
 
-	t.Run("writable agy companion starts bypass; readonly agy companion fails closed (G19)", func(t *testing.T) {
-		t.Run("writable keeps bypass and no readonly constraint", func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s, f := readonlyCompanionService(t)
-				f.launcherList = companionLaunchers()
-				task := PlanTask{
-					Title: "Inspect or edit", Prompt: "Check status and proceed.",
-					Machine: "box", Cwd: "/code/app", Tier: "simple", Readonly: false,
-				}
-				if _, err := s.toolTaskPlan(context.Background(), "agy-mode-chat", readonlyTaskArgs(t, task)); err != nil {
-					t.Fatal(err)
-				}
-				synctest.Wait()
-				st := s.store().(*profileTaskStore)
-				var pid string
-				st.planMu.Lock()
-				for id := range st.plans {
-					pid = id
-				}
-				st.planMu.Unlock()
-				if _, err := s.startPlan(context.Background(), pid, nil, false); err != nil {
-					t.Fatal(err)
-				}
-				synctest.Wait()
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				if len(f.starts) != 1 || f.starts[0]["launcher"] != "agy" || f.starts[0]["host"] != proto.HostAgy ||
-					f.starts[0]["permission_mode"] != "bypassPermissions" {
-					t.Fatalf("writable start = %v, want agy companion bypassPermissions", f.starts)
-				}
-				prompt, _ := f.starts[0]["prompt"].(string)
-				if strings.Contains(prompt, prompts.RenderReadonlyTaskConstraint("")) {
-					t.Fatalf("writable agy task unexpectedly received the read-only constraint: %q", prompt)
-				}
+	t.Run("writable agy companion keeps bypass and no readonly constraint; readonly agy refusal is covered by TestReadonlyAgyTaskStartsOnCompanion", func(t *testing.T) {
+		for _, readonly := range []bool{false} {
+			name := "writable"
+			if readonly {
+				name = "readonly"
+			}
+			t.Run(name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s, f := readonlyCompanionService(t)
+					f.launcherList = companionLaunchers()
+					task := PlanTask{
+						Title: "Inspect or edit", Prompt: "Check status and proceed.",
+						Machine: "box", Cwd: "/code/app", Tier: "simple", Readonly: readonly,
+					}
+					if _, err := s.toolTaskPlan(context.Background(), "agy-mode-chat", readonlyTaskArgs(t, task)); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					if !readonly {
+						st := s.store().(*profileTaskStore)
+						var pid string
+						st.planMu.Lock()
+						for id := range st.plans {
+							pid = id
+						}
+						st.planMu.Unlock()
+						if _, err := s.startPlan(context.Background(), pid, nil, false); err != nil {
+							t.Fatal(err)
+						}
+						synctest.Wait()
+					}
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if len(f.starts) != 1 || f.starts[0]["launcher"] != "agy" || f.starts[0]["host"] != proto.HostAgy ||
+						f.starts[0]["permission_mode"] != "bypassPermissions" {
+						t.Fatalf("start (%s) = %v, want agy companion bypassPermissions", name, f.starts)
+					}
+					prompt, _ := f.starts[0]["prompt"].(string)
+					hasConstraint := strings.Contains(prompt, prompts.RenderReadonlyTaskConstraint(""))
+					if hasConstraint != readonly {
+						t.Fatalf("readonly=%v constraint=%v prompt=%q", readonly, hasConstraint, prompt)
+					}
+				})
 			})
-		})
-		t.Run("readonly fails closed with alternatives and no start", func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s, f := readonlyCompanionService(t)
-				f.launcherList = companionLaunchers()
-				task := PlanTask{
-					Title: "Inspect source", Prompt: "Read the source and report.",
-					Machine: "box", Cwd: "/code/app", Tier: "simple", Readonly: true,
-				}
-				_, err := s.toolTaskPlan(context.Background(), "agy-mode-chat-ro", readonlyTaskArgs(t, task))
-				var re *rpc.Error
-				if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
-					t.Fatalf("readonly agy plan err = %v, want readonly_unsupported", err)
-				}
-				synctest.Wait()
-				f.mu.Lock()
-				starts := append([]map[string]any(nil), f.starts...)
-				f.mu.Unlock()
-				if len(starts) != 0 {
-					t.Fatalf("failed-closed readonly agy must not start: %v", starts)
-				}
-			})
-		})
+		}
 	})
 
 	t.Run("pending placement upgrades settled default permission to bypassPermissions on agy when caller left permission unset", func(t *testing.T) {

@@ -142,35 +142,31 @@ func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (strin
 	return capabilityadapt.Level(false, sess.PermissionMode).Level, nil
 }
 
-// custodyCapabilityLevel reads the canonical capability the dispatch resolver persisted on the agent's stored custody
-// record (resolved_launch.capability), then the subagent index snapshot kept for pre-table links. It returns "" when
-// no parseable dispatch truth is held, so sessionLevel can use its legacy derivations.
+// custodyCapabilityLevel returns the canonical capability persisted on the agent's custody resolved_launch (or the
+// pre-table subagent link), "" when none so sessionLevel falls back to its legacy derivation.
 func (s *Service) custodyCapabilityLevel(ctx context.Context, machine, session string) string {
 	canonical := s.canonical(machine)
 	if st := s.custodyStore(); st != nil {
-		row, err := st.Custody(ctx, canonical, session)
-		if err != nil {
+		if row, err := st.Custody(ctx, canonical, session); err != nil {
 			s.logf("custody: read capability %s/%s: %v", machine, session, err)
 		} else if row != nil && len(row.ResolvedLaunch) > 0 {
 			var wire assistantwire.ResolvedLaunchWire
 			if json.Unmarshal(row.ResolvedLaunch, &wire) == nil {
-				if level := capabilityadapt.ResolvedLevel(wire.Capability, wire.LegacyMode).Level; level != "" {
-					return level
+				if lvl := capabilityadapt.ResolvedLevel(wire.Capability, wire.LegacyMode).Level; lvl != "" {
+					return lvl
 				}
 			}
 		}
 	}
 	if link, ok := s.lookupSubagentLink(ctx, canonical, session); ok && link.ResolvedLaunch != nil {
-		if level := capabilityadapt.ResolvedLevel(link.ResolvedLaunch.Capability, link.ResolvedLaunch.LegacyMode).Level; level != "" {
-			return level
+		if lvl := capabilityadapt.ResolvedLevel(link.ResolvedLaunch.Capability, link.ResolvedLaunch.LegacyMode).Level; lvl != "" {
+			return lvl
 		}
 	}
 	return ""
 }
 
-// cardAnswerActor classifies the conversation self that settled card ix as the child's direct dispatcher or an upper
-// custody-chain rung, reading the chain nearest the child to main. An unreadable chain defaults to the dispatching
-// supervision side: an assistant answer is never the owner's phone action.
+// cardAnswerActor maps the answering conversation to its custody-chain actor; the pure decision is cardreceipt.ActorFromChain.
 func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, self string) string {
 	if self == "" {
 		return cardreceipt.ActorOwner
@@ -179,52 +175,12 @@ func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, sel
 	if !ok {
 		return cardreceipt.ActorDispatcher
 	}
-	convLevelSeen := false
-	for _, lvl := range custodyadapt.Levels(chain) {
-		switch lvl.Kind {
-		case "session", "lead", "main":
-			if lvl.Session == self {
-				if !convLevelSeen {
-					return cardreceipt.ActorDispatcher // the nearest conversation level is the dispatching party
-				}
-				return cardreceipt.ActorChain // a space lead or main above the dispatcher
-			}
-			convLevelSeen = true
-		case "agent":
-			if lvl.Session == self {
-				return cardreceipt.ActorDispatcher // an agent parent that dispatched it
-			}
-		}
+	levels := custodyadapt.Levels(chain)
+	kinds, sessions := make([]string, len(levels)), make([]string, len(levels))
+	for i, lvl := range levels {
+		kinds[i], sessions[i] = lvl.Kind, lvl.Session
 	}
-	return cardreceipt.ActorDispatcher
-}
-
-// fillDenialReceipt ensures every plan/permission denial the node receives carries the unified, localized,
-// actor-attributed receipt. Paths that already stamped one (the capability policy decision, the routed supervisor
-// answer) keep it; owner/terminal/default resolutions are classified from Resolution.AnsweredBy. The node uses the
-// receipt verbatim and falls back to its legacy composition only when an older manager sent none.
-func (s *Service) fillDenialReceipt(ctx context.Context, ix *proto.Interaction, r *proto.Resolution) {
-	if r == nil || r.ReceiptMessage != "" {
-		return
-	}
-	var kind string
-	var note string
-	denied := false
-	switch ix.Kind {
-	case proto.IxPlan:
-		if r.Approve != nil && !*r.Approve {
-			kind, note, denied = cardreceipt.KindPlan, r.Feedback, true
-		}
-	case proto.IxPermission:
-		if r.Allow != nil && !*r.Allow {
-			kind, note, denied = cardreceipt.KindPermission, r.Message, true
-		}
-	}
-	if !denied {
-		return
-	}
-	actor := cardreceipt.ActorFromAnsweredBy(r.AnsweredBy, false, false)
-	r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), kind, actor, note)
+	return cardreceipt.ActorFromChain(self, kinds, sessions)
 }
 
 // dispatchedAgent says whether a party (a conversation or another agent) started the agent machine/session, so a
@@ -792,7 +748,8 @@ func (s *Service) escalateChainAskLocked(ctx context.Context, p *pending, self s
 	s.fleet.mu.Unlock()
 	s.retireRoutedCardWakes(ctx, self, p.ix.ID, before)
 	s.climbChainCards([]chainUp{up})
-	return "The card went one level up its custody chain, to " + to + ".", true, nil
+	text, err := internalAskEscalateResult("The card went one level up its custody chain, to " + to + ".")
+	return text, true, err
 }
 
 // climbTaskAsks is ask_escalate without why_owner by self, a space's conversation supervising task todo (M4): its
@@ -840,8 +797,19 @@ func (s *Service) climbTaskAsks(ctx context.Context, todo, self string, ids []st
 			s.signalAsk(todo, up[0], u.ix, u.step)
 		}
 	}
-	return fmt.Sprintf("%d card(s) of task %s went one level up, to %s, with your reason; the owner is not asked. "+
-		"Tell the main conversation how it ends with conversation_send when that matters.", len(ups), todo, up[0]), nil
+	return internalAskEscalateResult(fmt.Sprintf("%d card(s) of task %s went one level up, to %s, with your reason; the owner is not asked. "+
+		"Tell the main conversation how it ends with conversation_send when that matters.", len(ups), todo, up[0]))
+}
+
+// internalAskEscalateResult wraps an internal custody-chain ask_escalate climb as structured
+// background JSON (matching task_review's internal accepted convention) so transcript folding
+// classifies owner-free climbs without brittle prose matching.
+func internalAskEscalateResult(message string) (string, error) {
+	body, err := json.Marshal(map[string]any{"background": true, "message": message})
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
 }
 
 // bashCommand is a Bash permission's command text, trimmed; empty when it has none.

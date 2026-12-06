@@ -96,8 +96,7 @@ type a2aTaskView struct {
 func (t *a2aTask) view() a2aTaskView {
 	out := a2aTaskView{ID: t.ID, Context: t.Context, Source: t.source(), Target: t.target(), State: t.State, Queued: t.State == a2aQueued, Events: t.Events, Disconnected: t.Disconnected}
 	if t.Launch != nil && t.Launch.Resolved != nil {
-		out.Capability = t.Launch.Resolved.Capability
-		out.PermissionMode = t.Launch.Resolved.LegacyMode
+		out.Capability, out.PermissionMode = t.Launch.Resolved.Capability, t.Launch.Resolved.LegacyMode
 		if len(t.Launch.Resolved.Notices) > 0 {
 			out.Notices = t.Launch.Resolved.Notices
 		}

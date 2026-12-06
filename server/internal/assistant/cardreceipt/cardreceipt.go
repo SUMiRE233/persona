@@ -113,3 +113,62 @@ func ActorFromAnsweredBy(answeredBy string, assistantIsDispatcher, assistantIsCh
 		return ActorOwner
 	}
 }
+
+// ActorFromChain classifies the conversation self that settled a card from the custody chain levels, nearest the
+// child first. kinds and sessions are the parallel Kind/Session slices of custodyadapt.Levels; the kinds use the
+// chain vocabulary "agent", "session", "lead", "main". The nearest conversation level matching self is the
+// dispatcher; a later matching conversation rung is an upper chain level; an agent-parent match is the dispatcher.
+// It returns ActorDispatcher when the chain cannot place self (an assistant answer is never the owner's phone).
+func ActorFromChain(self string, kinds, sessions []string) string {
+	if self == "" {
+		return ActorOwner
+	}
+	convLevelSeen := false
+	for i, kind := range kinds {
+		var session string
+		if i < len(sessions) {
+			session = sessions[i]
+		}
+		switch kind {
+		case "session", "lead", "main":
+			if session == self {
+				if !convLevelSeen {
+					return ActorDispatcher
+				}
+				return ActorChain
+			}
+			convLevelSeen = true
+		case "agent":
+			if session == self {
+				return ActorDispatcher
+			}
+		}
+	}
+	return ActorDispatcher
+}
+
+// DenyResolution renders the unified receipt for a plan/permission denial carried by r for card kind. It returns ""
+// when r already carries a hub-rendered ReceiptMessage (the precise policy/supervisor paths stamped it), when the
+// resolution is not a denial of kind, or when there is nothing to render. It is the pure boundary helper the
+// interaction.create RPC uses so the root package needs no receipt-composition method.
+func DenyResolution(lang i18n.Lang, kind string, r *proto.Resolution) string {
+	if r == nil || r.ReceiptMessage != "" {
+		return ""
+	}
+	var actor, note string
+	denied := false
+	switch kind {
+	case KindPlan:
+		if r.Approve != nil && !*r.Approve {
+			actor, note, denied = ActorFromAnsweredBy(r.AnsweredBy, false, false), r.Feedback, true
+		}
+	case KindPermission:
+		if r.Allow != nil && !*r.Allow {
+			actor, note, denied = ActorFromAnsweredBy(r.AnsweredBy, false, false), r.Message, true
+		}
+	}
+	if !denied {
+		return ""
+	}
+	return Deny(lang, kind, actor, note)
+}

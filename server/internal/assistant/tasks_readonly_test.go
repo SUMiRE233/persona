@@ -807,12 +807,10 @@ func readonlyCompanionService(t *testing.T) (*Service, *fakeHub) {
 	return s, f
 }
 
-// A read-only agy task on the Antigravity companion (or a tier resolving to it) is now failed closed by the
-// unified capability gate (G19): agy cannot enforce readonly strongly, so FailClosedReadonly makes plan
-// resolution return readonly_unsupported with the machine's enforceable alternatives and nothing starts, instead
-// of the old bypassPermissions plus first-message constraint silent writable start. The same refusal holds
-// without the companion and with a terminal/herdr host named. Codex hard sandbox and writable agy keep their
-// paths in TestReadonlyAgyKeepsCodexSandboxAndWritableRegression.
+// Read-only agy on the Antigravity companion (or a tier resolving to it) now fails closed under G19: agy cannot
+// enforce readonly strongly, so FailClosedReadonly makes plan resolution return readonly_unsupported with the
+// machine's alternatives and no start, instead of the old bypassPermissions plus prompt constraint. The no-companion,
+// shell-wrapper, herdr and companion-away cases stay refused; Codex sandbox and writable agy are covered below.
 func TestReadonlyAgyTaskStartsOnCompanion(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -827,6 +825,7 @@ func TestReadonlyAgyTaskStartsOnCompanion(t *testing.T) {
 		{name: "simple tier companion fails closed", task: func(p *PlanTask) { p.Tier = "simple" }, launchers: companionLaunchers(), refused: true},
 		{name: "prompt mode companion still fails closed", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), prompt: true, refused: true},
 		{name: "no companion", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: paneLaunchers(), refused: true},
+		{name: "shell wrapper with companion", task: func(p *PlanTask) { p.Launcher = "agy-wrapper" }, launchers: agyWrapperLaunchers("path"), refused: true},
 		{name: "herdr named", task: func(p *PlanTask) { p.Launcher, p.Host = "agy", proto.EngineHerdr }, launchers: companionLaunchers(),
 			refused: true},
 		{name: "companion went away", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), away: true,

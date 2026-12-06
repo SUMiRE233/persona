@@ -117,16 +117,12 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	if state := t.Supervision.state(t); state == reviewUserCheck || state == reviewNeedsUser {
 		return nil, errOwnerResultNeedsReview
 	}
-	// A read-only result the dispatching SPACE conversation itself consumed and recorded evidence for closes on
-	// a bare accepted: that space is the result audience (its cards settle on its custody chain and never notify
-	// the owner by design), so no owner-only user_check card is forced (X5/G9). The owner's main chat and ordinary
-	// conversations keep the visible-result delivery proof below (#15566/#17728), and the owner-gate/delivery
-	// checks in toolTaskReview still run for every verdict.
-	if space, inSpace := s.selfSpace(ctx, self); inSpace && strings.TrimSpace(space) != "" {
-		hasEvidence := strings.TrimSpace(in.Reason) != "" || strings.TrimSpace(in.Note) != ""
-		if reviewgate.CanCloseSpaceConsumedReadonly(self == t.Origin, true, p.Tasks[i].Readonly, hasEvidence) {
-			return nil, nil
-		}
+	// X5/G9: a space conversation that dispatched and consumed an evidence-backed read-only result may close it
+	// with a bare accepted; main/ordinary chats keep the owner-result delivery proof below (#15566/#17728).
+	if space, inSpace := s.selfSpace(ctx, self); inSpace && strings.TrimSpace(space) != "" &&
+		reviewgate.CanCloseSpaceConsumedReadonly(self == t.Origin, true, p.Tasks[i].Readonly,
+			strings.TrimSpace(in.Reason) != "" || strings.TrimSpace(in.Note) != "") {
+		return nil, nil
 	}
 	delivery := s.ownerResultDelivery(ctx, self, t, in)
 	if delivery == nil {

@@ -6,7 +6,20 @@
 //persona:layer library
 package dispatchcap
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+)
+
+// EchoTask is Echo for a plan task's persisted resolved-launch snapshot and settled permission mode.
+func EchoTask(resolved *assistantwire.ResolvedLaunchWire, permission string) string {
+	capability := ""
+	if resolved != nil {
+		capability = resolved.Capability
+	}
+	return Echo(capability, permission)
+}
 
 // Echo renders the canonical capability level and the concrete node permission mode a dispatch receipt reports
 // back to the calling conversation (X3/G20): the receipt must say what the child actually runs at, not only the

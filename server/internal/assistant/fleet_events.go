@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -382,7 +383,9 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		r, err := s.nodeInteraction(ctx, p.Interaction)
 		if err == nil {
-			s.fillDenialReceipt(ctx, &p.Interaction, &r)
+			if msg := cardreceipt.DenyResolution(s.lang(ctx), p.Interaction.Kind, &r); msg != "" {
+				r.ReceiptMessage = msg
+			}
 		}
 		return r, true, err
 	case assistantwire.MethodCloseoutCheck: // a turn that did work ends without a closeout (agents_closeout.go)
@@ -541,7 +544,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		})
 		return res, true, err
 	}
-	return nil, false, nil
+	return s.kernel.Answer(ctx, method, params) // module node methods (kb.cli_put_doc); ok=false keeps the passOn-to-hub fallback
 }
 
 // FleetUp: the connection to the hub is (again) up: it gets every pending interaction, every session list and the
