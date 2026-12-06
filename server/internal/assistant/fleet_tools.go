@@ -215,6 +215,8 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && s.asideListing(ctx, machine, session) {
 			tools = s.asideTools(tools) // a side chat's read-only tools (aside_policy.go)
 		}
+		// ST4 S2 scene baseline (#23568); the call gate mirrors it in toolVisibilityRefusal.
+		tools = s.applySensitiveBaseline(ctx, machine, session, assistant, tools, visibility.Allowlist)
 		return tools, nil
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect
@@ -257,7 +259,7 @@ func (s *Service) guestRefuses(ctx context.Context, machine, session, name strin
 // assistant's own (for its conversations), else the phone's.
 func (s *Service) mcpCall(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
 	name = compat.MCPToolIdentity(name)
-	if err := s.toolVisibilityRefusal(ctx, machine, session, name); err != nil {
+	if err := s.toolVisibilityRefusal(ctx, machine, session, name, assistant); err != nil {
 		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
 	}
 	return s.mcpCallWithOrigin(ctx, machine, session, name, args, assistant, "")
@@ -538,7 +540,7 @@ func (s *Service) mailAttachment(ctx context.Context, machine string, req proto.
 	// Not named "name": the i18n key check resolves constants by name across the package, and a constant called
 	// name would turn every "prefix."+name text wrapper into one whole key.
 	const saveAttachmentTool = "mail_save_attachment"
-	if err := s.toolVisibilityRefusal(ctx, machine, req.SessionID, saveAttachmentTool); err != nil {
+	if err := s.toolVisibilityRefusal(ctx, machine, req.SessionID, saveAttachmentTool, req.Assistant); err != nil {
 		return proto.MailAttachment{}, err
 	}
 	if req.Assistant && !s.assistantCaller(ctx, machine, req.SessionID) {

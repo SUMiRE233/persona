@@ -12,8 +12,9 @@ import (
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
-// ST1 MCP tool folding adapter (#23568): policy in server/internal/toolfold, proto-aware marks in
-// server/internal/assistant/foldadapt and setting builders in server/internal/assistant/settings. Switch off (default) reproduces the legacy marks.
+// ST1/ST4 MCP tool folding adapter (#23568): policy in server/internal/toolfold, proto-aware marks and the S2
+// baseline edge in server/internal/assistant/foldadapt, and setting builders in server/internal/assistant/settings.
+// Explicit assistant.tool_folding=false runs the migrated legacy marks byte-identically; ST4 defaults the switch on.
 
 func (s *Service) withToolLoading(ctx context.Context, self string, tools []proto.Tool, deferring bool) []proto.Tool {
 	out, _ := s.loadToolPlan(ctx, self, tools, deferring, false, toolfold.SceneMain)
@@ -49,13 +50,29 @@ func (s *Service) toolFoldingScene(ctx context.Context, machine, session string,
 	}
 	return toolfold.ResolveScene(guest, assistant, s.asideListing(ctx, machine, session), toolSetOf(ctx), role, s.agentCallerSpace(ctx, machine, session), foldadapt.Names(tools))
 }
+
+// ToolFoldingOn applies the ST4 default-on resolution: an unset switch folds; an explicit false is the rollback.
 func (s *Service) ToolFoldingOn(ctx context.Context) bool {
-	v := s.settings(ctx).ToolFolding
-	return v != nil && *v
+	return toolfold.ToolFoldingEnabled(s.settings(ctx).ToolFolding)
 }
 func (s *Service) ToolFoldingSensitiveMode(ctx context.Context) string {
 	return toolfold.SensitiveModeOrDefault(s.settings(ctx).ToolFoldingSensitive)
 }
+
+// sensitivityDecl is the ST4 manifest sensitivity callback (built-in exact table is composed inside toolfold).
+func (s *Service) sensitivityDecl() func(string) toolfold.Sensitivity {
+	return foldadapt.SensitivityCallback(s.ext)
+}
+
+// applySensitiveBaseline applies the ST4 S2 scene filter at the shared list chokepoint; it is a no-op when tool
+// folding is explicitly off (the byte-identical rollback). The call gate mirrors the same decision by original name.
+func (s *Service) applySensitiveBaseline(ctx context.Context, machine, session string, assistant bool, tools []proto.Tool, allowlist []string) []proto.Tool {
+	if !s.ToolFoldingOn(ctx) {
+		return tools
+	}
+	return foldadapt.FilterBaseline(tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.sensitivityDecl(), allowlist)
+}
+
 func (s *Service) saveToolSetting(ctx context.Context, mutate func(*Settings) error) error {
 	if s.store() == nil {
 		return errors.New("no database on this hub")
