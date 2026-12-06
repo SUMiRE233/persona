@@ -9,16 +9,20 @@ import { formatCrossPaneComposerSnippet, serializeCrossPaneDrop } from '../core/
 import {
   clearBatchItems,
   computeBatchEligibility,
-  computeTodoRescheduleDue,
+  computeTodoClearDue,
+  computeTodoRescheduleDueForItem,
+  computeTodoRescheduleForDate,
   createBatchSelectionState,
   enterBatchSelection,
   exitBatchSelection,
   isBatchItemSelected,
   reconcileBatchSelection,
   selectAllBatchItems,
+  summarizeBatchExecution,
   toggleBatchItem
 } from '../core/BatchSelection';
-import type { BatchDomainItemMeta, BatchSelectionState, TodoReschedulePreset } from '../core/BatchSelection';
+import type { BatchDomainItemMeta, BatchSelectionState, BatchTodoDueTarget, TodoReschedulePreset } from '../core/BatchSelection';
+import { computeDueBoundaryWaitMs, parseDueBoundaryMs } from '../core/TodoDueBuckets';
 import { BatchSelectionBar } from './BatchSelectionBar';
 import type { BatchActionDescriptor } from './BatchSelectionBar';
 import settings from '@ohos.settings';
@@ -36,7 +40,7 @@ import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { TodoWorkspace, TodoWorkspaceAgent, TodoWorkspaceGroup, TodoWorkspaceItem, TodoWorkspaceSection,
-  TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
+  TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, type TodoCalendarDue, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { TODO_HUB_SECTIONS, todoHubLabel } from '../models/TodoHubView';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -78,6 +82,8 @@ import { CORE_TASKS_SPLIT_TABS, shouldShowCoreTasksSwitcher } from '../core/Task
 import type { CoreTasksSplitTab, TasksKernelManagerEntry } from '../core/TasksKernel';
 
 interface TodoWindowFrame { left:number; top:number; width:number; height:number; }
+interface TodoRescheduleUndoEntry { todo: TodoWorkspaceItem; previous: TodoCalendarDue; }
+interface TodoReschedulePlanEntry { todo: TodoWorkspaceItem; target: BatchTodoDueTarget; }
 
 @ObservedV2
 class BoundTodoSection {
@@ -147,6 +153,11 @@ export struct TodoWorkspacePage {
   @Local clock:number = Date.now();
   @Local listClockStyle:string = 'locale';
   private clockTimer:number = -1;
+  private dueBoundaryTimer: number = -1;
+  private dueBoundaryTracked: string = '';
+  private dueBoundaryTries: number = 0;
+  private batchDeleteTimer: number = -1;
+  private batchDeletePendingItems: TodoWorkspaceItem[] = [];
   private weekStart:number = 1;
   @Local private calendarPanOffset: number = 0;
   @Local private calendarPinchScale: number = 1;
@@ -187,12 +198,67 @@ export struct TodoWorkspacePage {
     if (!this.isCoreTasksTabActive()) {
       this.openWorkspace();
     }
+    this.reconcileDueBoundaryTimer();
   }
   private setTodoSearchFocused(focused: boolean): void {
     if (this.searchInputFocused === focused) return;
     this.searchInputFocused = focused;
     if (focused) this.env.enterTextInput();
     else this.env.leaveTextInput();
+  }
+
+  private clearDueBoundaryTimer(): void {
+    if (this.dueBoundaryTimer !== -1) {
+      clearTimeout(this.dueBoundaryTimer);
+      this.dueBoundaryTimer = -1;
+    }
+  }
+
+  private cancelBatchDeleteTimer(releasePending: boolean): void {
+    if (this.batchDeleteTimer !== -1) {
+      clearTimeout(this.batchDeleteTimer);
+      this.batchDeleteTimer = -1;
+    }
+    if (releasePending && this.batchDeletePendingItems.length > 0) {
+      this.workspace.releaseBatchDelete(this.batchDeletePendingItems);
+      this.batchDeletePendingItems = [];
+    }
+  }
+
+  private reconcileDueBoundaryTimer(): void {
+    this.clearDueBoundaryTimer();
+    const boundary = (this.workspace.boardDue?.next_boundary || '').trim();
+    if (!this.pageAvailable || !this.visible || !this.list || this.isCoreTasksTabActive() || !this.model.connected || !boundary) {
+      if (!boundary) {
+        this.dueBoundaryTracked = '';
+        this.dueBoundaryTries = 0;
+      }
+      return;
+    }
+    if (this.dueBoundaryTracked !== boundary) {
+      this.dueBoundaryTracked = boundary;
+      this.dueBoundaryTries = 0;
+    }
+    const waitMs = computeDueBoundaryWaitMs(boundary, Date.now(), this.dueBoundaryTries);
+    if (waitMs === undefined) return;
+    const expectedBoundary = boundary;
+    const boundaryMs = parseDueBoundaryMs(expectedBoundary);
+    this.dueBoundaryTimer = setTimeout(() => {
+      this.dueBoundaryTimer = -1;
+      if (!this.pageAvailable || !this.visible || !this.list || this.isCoreTasksTabActive() || !this.model.connected) return;
+      if ((this.workspace.boardDue?.next_boundary || '').trim() !== expectedBoundary) {
+        this.reconcileDueBoundaryTimer();
+        return;
+      }
+      if (boundaryMs !== undefined && Date.now() < boundaryMs) {
+        this.reconcileDueBoundaryTimer();
+        return;
+      }
+      this.dueBoundaryTries++;
+      this.clock = Date.now();
+      this.refreshWhenReady();
+      this.reconcileDueBoundaryTimer();
+    }, waitMs);
   }
 
   aboutToDisappear(): void {
@@ -203,6 +269,8 @@ export struct TodoWorkspacePage {
     this.nlpGeneration++;
     this.pageAvailable = false; this.dayCardOpen = false; this.clearDrag();
     clearInterval(this.clockTimer); this.clockTimer=-1;
+    this.clearDueBoundaryTimer();
+    this.cancelBatchDeleteTimer(true);
     this.openSerial++;
     this.workspaceOpening = false;
     this.workspaceInitialized = false;
@@ -253,13 +321,21 @@ export struct TodoWorkspacePage {
     if (!this.visible) {
       this.dayCardOpen = false;
       this.clearDrag();
+      this.clearDueBoundaryTimer();
       this.workspace.hide();
     }
     if (becameVisible && this.pageAvailable) {
       this.publishTitle();
       this.refreshWhenReady();
+      this.clock = Date.now();
+      this.dueBoundaryTries = 0;
       this.readListClockStyle();
+      this.reconcileDueBoundaryTimer();
     }
+  }
+  @Monitor('workspace.boardDue', 'visible', 'model.connected', 'tasksKernelSplitTab')
+  dueBoundaryChanged(): void {
+    this.reconcileDueBoundaryTimer();
   }
   @Monitor('model.sessions') sessionsChanged(): void { this.workspace.update(this.model); }
   @Monitor('model.machines') machinesChanged(): void { this.workspace.update(this.model); }
@@ -276,7 +352,7 @@ export struct TodoWorkspacePage {
     }
   }
   @Monitor('workspace.items', 'workspace.search', 'workspace.statusFilter', 'workspace.groupBy', 'workspace.directions', 'model.todosV2', 'workspace.dueFilter','workspace.order','clock',
-    'workspace.hubCounts', 'workspace.hubChoice','workspace.seenPreview',
+    'workspace.hubCounts', 'workspace.hubChoice','workspace.seenPreview', 'workspace.boardDue', 'workspace.heldDeleteKeys',
     'workspace.projects', 'workspace.sessions', 'workspace.machines', 'workspace.scopeFilter') rowsChanged(): void { this.syncRowBindings(); }
 
   @Monitor('workspace.calendarOpen', 'workspace.calendarAnchor', 'workspace.calendarMode', 'workspace.calendarShowSystemEvents', 'visible')
@@ -475,13 +551,22 @@ export struct TodoWorkspacePage {
     return index < 0 ? 0 : index;
   }
   private hubMode(): boolean { return this.workspace.effectiveGroup() === 'hub'; }
+  private dueMode(): boolean { return this.workspace.effectiveGroup() === 'due'; }
   private groupKeys(): string[] {
-    return this.workspace.hubCounts && this.model.todosV2 !== false
-      ? ['hub', 'status', 'direction', 'project', 'thread']
-      : ['status', 'direction', 'project', 'thread'];
+    const keys: string[] = [];
+    if (this.workspace.hubCounts && this.model.todosV2 !== false) keys.push('hub');
+    keys.push('status');
+    if (this.workspace.hasDueBuckets()) keys.push('due');
+    keys.push('direction', 'project', 'thread');
+    return keys;
+  }
+  private groupLabelKey(key: string): string {
+    if (key === 'hub') return 'flow_todo_hub';
+    if (key === 'due') return 'todo_group_due';
+    return 'todo_group_' + key;
   }
   private groupOptions(): SelectOption[] {
-    return this.groupKeys().map((key: string): SelectOption => ({ value: tr(key === 'hub' ? 'flow_todo_hub' : 'todo_group_' + key) }));
+    return this.groupKeys().map((key: string): SelectOption => ({ value: tr(this.groupLabelKey(key)) }));
   }
   private groupIndex(): number { return this.groupKeys().indexOf(this.workspace.effectiveGroup()); }
   private sessionKey(row: ResourceRow): string { return JSON.stringify([row.manager, row.machine, row.session || row.id]); }
@@ -512,12 +597,12 @@ export struct TodoWorkspacePage {
   private todoSubtitle(group: TodoWorkspaceGroup, includeState: boolean = false): string {
     const relatedCount = group.related().length;
     const state = tr('todo_state_' + group.state);
-    const visibleState = includeState || this.workspace.groupBy !== 'status' ? state : '';
+    const visibleState = includeState || this.workspace.effectiveGroup() !== 'status' ? state : '';
     const related = relatedCount > 0 ? tr('todo_related') + ' ' + String(relatedCount) : '';
     return [visibleState, related].filter((value: string) => !!value).join(' · ');
   }
   private sectionTitle(section: TodoWorkspaceSection): string {
-    if (this.workspace.effectiveGroup() === 'status' || this.hubMode() ||
+    if (this.workspace.effectiveGroup() === 'status' || this.hubMode() || this.dueMode() ||
       ['todo_unsorted', 'todo_no_thread', 'todo_direction_uncategorized', 'phone_todo_section_done'].includes(section.title))
       return tr(section.title);
     return section.title;
@@ -1144,7 +1229,10 @@ export struct TodoWorkspacePage {
     const meta: BatchDomainItemMeta[] = rows.map((todo: TodoWorkspaceItem): BatchDomainItemMeta => ({
       id: todo.id,
       done: this.completionShown(todo),
+      hasDue: this.workspace.hasDueValue(todo),
       canReschedule: this.model.connected && !this.workspace.saving && this.workspace.canMove(todo),
+      canClearDue: this.model.connected && !this.workspace.saving && this.workspace.canMove(todo) && this.workspace.hasDueValue(todo),
+      canDelete: this.model.connected && !this.workspace.saving && this.workspace.canDelete(todo),
       canHandoff: !this.completionShown(todo)
     }));
     const eligibility = computeBatchEligibility('todos', this.batchSelection.selectedIds, meta);
@@ -1173,8 +1261,21 @@ export struct TodoWorkspacePage {
         label: tr('batch_action_handoff'),
         symbol: $r('sys.symbol.paperplane'),
         enabled: eligibility.canHandoff
+      },
+      {
+        id: 'delete',
+        label: tr('batch_action_delete'),
+        symbol: $r('sys.symbol.trash'),
+        enabled: eligibility.canDelete && this.model.connected,
+        destructive: true
       }
     ];
+  }
+
+  private todoCanClearDue(): boolean {
+    return this.model.connected && this.selectedTodoItems().some((todo: TodoWorkspaceItem) =>
+      this.workspace.canMove(todo) && this.workspace.hasDueValue(todo)
+    );
   }
 
   private selectedTodoItems(): TodoWorkspaceItem[] {
@@ -1198,6 +1299,117 @@ export struct TodoWorkspacePage {
         this.batchSelection = exitBatchSelection();
         this.batchRescheduleOpen = false;
         this.shiftHeld = false;
+        if (this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
+          void this.workspace.refresh().catch(() => undefined);
+        }
+      }
+    } finally {
+      this.batchBusy = false;
+    }
+  }
+
+  private todoMatchesDueTarget(todo: TodoWorkspaceItem, target: BatchTodoDueTarget): boolean {
+    if (target.clear) return !todo.dueAt && !todo.dueDate;
+    if (target.at) return !!todo.dueAt && Date.parse(todo.dueAt) === Date.parse(target.at);
+    return !todo.dueAt && todo.dueDate === target.day;
+  }
+
+  private async applyTodoBatchDueTargets(
+    targets: readonly TodoWorkspaceItem[],
+    resolveTarget: (todo: TodoWorkspaceItem) => BatchTodoDueTarget,
+    isClear: boolean
+  ): Promise<void> {
+    if (!targets.length || this.batchBusy) return;
+    const planned: TodoReschedulePlanEntry[] = [];
+    for (const todo of targets) {
+      const target = resolveTarget(todo);
+      if (!this.todoMatchesDueTarget(todo, target)) {
+        const planEntry: TodoReschedulePlanEntry = { todo, target };
+        planned.push(planEntry);
+      }
+    }
+    if (!planned.length) {
+      this.batchRescheduleOpen = false;
+      this.batchSelection = exitBatchSelection();
+      this.shiftHeld = false;
+      return;
+    }
+
+    this.batchBusy = true;
+    const applied: TodoRescheduleUndoEntry[] = [];
+    let failed = 0;
+    let lastError = '';
+    try {
+      for (const entry of planned) {
+        const previous: TodoCalendarDue = {
+          at: entry.todo.dueAt,
+          day: entry.todo.dueDate,
+          clear: !entry.todo.dueAt && !entry.todo.dueDate
+        };
+        const ok = await this.workspace.reschedule(entry.todo, {
+          at: entry.target.at,
+          day: entry.target.day,
+          clear: entry.target.clear
+        });
+        if (ok) {
+          applied.push({ todo: entry.todo, previous });
+        } else {
+          failed++;
+          if (this.workspace.error) lastError = this.workspace.error;
+        }
+      }
+      this.batchRescheduleOpen = false;
+      const summary = summarizeBatchExecution(applied.length, failed);
+      if (summary.kind === 'all_succeeded') {
+        Haptics.success();
+        const msg = (isClear ? tr('todo_batch_rescheduled_cleared_toast') : tr('batch_toast_todos_rescheduled'))
+          .replace('{count}', String(summary.succeeded));
+        const undoSnapshot = applied.slice();
+        toastCenter.success(msg, tr('ks_undo'), () => {
+          void this.undoTodoBatchReschedule(undoSnapshot);
+        });
+        this.batchSelection = exitBatchSelection();
+        this.shiftHeld = false;
+        if (this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
+          void this.workspace.refresh().catch(() => undefined);
+        }
+      } else if (summary.kind === 'partial') {
+        Haptics.warning();
+        toastCenter.error(
+          tr('todo_batch_rescheduled_partial_toast')
+            .replace('{done}', String(summary.succeeded))
+            .replace('{total}', String(summary.total))
+            .replace('{failed}', String(summary.failed))
+        );
+        this.batchSelection = exitBatchSelection();
+        this.shiftHeld = false;
+        if (this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
+          void this.workspace.refresh().catch(() => undefined);
+        }
+      } else if (summary.kind === 'all_failed') {
+        Haptics.warning();
+        const detail = lastError ? trError(lastError) : '';
+        toastCenter.error(detail && detail !== tr('failed') ? detail : tr('todo_batch_rescheduled_failed_toast'));
+      }
+    } finally {
+      this.batchBusy = false;
+    }
+  }
+
+  private async undoTodoBatchReschedule(entries: readonly TodoRescheduleUndoEntry[]): Promise<void> {
+    if (!entries.length || this.batchBusy) return;
+    this.batchBusy = true;
+    let restored = 0;
+    try {
+      for (const entry of entries) {
+        const ok = await this.workspace.reschedule(entry.todo, entry.previous, true);
+        if (ok) restored++;
+      }
+      if (restored > 0) {
+        Haptics.selection();
+        if (this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
+          void this.workspace.refresh().catch(() => undefined);
+        }
       }
     } finally {
       this.batchBusy = false;
@@ -1206,24 +1418,129 @@ export struct TodoWorkspacePage {
 
   private async runTodoBatchReschedule(preset: TodoReschedulePreset): Promise<void> {
     const targets = this.selectedTodoItems().filter((todo: TodoWorkspaceItem) => this.workspace.canMove(todo));
+    await this.applyTodoBatchDueTargets(
+      targets,
+      (todo: TodoWorkspaceItem): BatchTodoDueTarget => computeTodoRescheduleDueForItem(preset, todo.dueAt),
+      false
+    );
+  }
+
+  private async runTodoBatchRescheduleDate(value: Date): Promise<void> {
+    const targets = this.selectedTodoItems().filter((todo: TodoWorkspaceItem) => this.workspace.canMove(todo));
+    await this.applyTodoBatchDueTargets(
+      targets,
+      (todo: TodoWorkspaceItem): BatchTodoDueTarget => computeTodoRescheduleForDate(value, todo.dueAt),
+      false
+    );
+  }
+
+  private async runTodoBatchClearDue(): Promise<void> {
+    const targets = this.selectedTodoItems().filter((todo: TodoWorkspaceItem) =>
+      this.workspace.canMove(todo) && this.workspace.hasDueValue(todo)
+    );
+    await this.applyTodoBatchDueTargets(
+      targets,
+      (_todo: TodoWorkspaceItem): BatchTodoDueTarget => computeTodoClearDue(),
+      true
+    );
+  }
+
+  private openTodoBatchDatePicker(): void {
+    if (this.batchBusy) return;
+    Haptics.tap();
+    const current = new Date(this.clock);
+    this.getUIContext().showDatePickerDialog({
+      selected: current,
+      start: new Date(1900, 0, 1),
+      end: new Date(2100, 11, 31),
+      onDateAccept: (value: Date): void => {
+        void this.runTodoBatchRescheduleDate(value);
+      }
+    });
+  }
+
+  private confirmTodoBatchDelete(): void {
+    const targets = this.selectedTodoItems().filter((todo: TodoWorkspaceItem) => this.workspace.canDelete(todo));
     if (!targets.length || this.batchBusy) return;
-    const due = computeTodoRescheduleDue(preset);
-    this.batchBusy = true;
-    let updated = 0;
-    try {
-      for (const todo of targets) {
-        const ok = await this.workspace.reschedule(todo, { at: due.at, day: due.day });
-        if (ok) updated++;
+    this.batchRescheduleOpen = false;
+    this.getUIContext().showAlertDialog({
+      title: tr('todo_batch_delete_confirm_title').replace('{count}', String(targets.length)),
+      message: tr('todo_batch_delete_confirm_message'),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: tr('cancel'),
+        action: () => {}
+      },
+      secondaryButton: {
+        value: tr('delete'),
+        fontColor: Colors.danger,
+        action: () => {
+          this.stageTodoBatchDelete(targets);
+        }
       }
-      this.batchRescheduleOpen = false;
-      if (updated > 0) {
-        Haptics.success();
-        toastCenter.success(tr('batch_toast_todos_rescheduled').replace('{count}', String(updated)));
-        this.batchSelection = exitBatchSelection();
-        this.shiftHeld = false;
+    });
+  }
+
+  private stageTodoBatchDelete(targets: readonly TodoWorkspaceItem[]): void {
+    if (!targets.length) return;
+    if (this.batchDeleteTimer !== -1 && this.batchDeletePendingItems.length > 0) {
+      const prior = this.batchDeletePendingItems.slice();
+      this.cancelBatchDeleteTimer(false);
+      void this.executeCommittedBatchDelete(prior);
+    }
+    this.batchSelection = exitBatchSelection();
+    this.batchRescheduleOpen = false;
+    this.shiftHeld = false;
+
+    const batch = targets.slice();
+    this.batchDeletePendingItems = batch;
+    this.workspace.holdBatchDelete(batch);
+    Haptics.warning();
+    toastCenter.success(
+      tr('todo_batch_deleted_toast').replace('{count}', String(batch.length)),
+      tr('ks_undo'),
+      () => {
+        if (this.batchDeletePendingItems === batch) {
+          this.cancelBatchDeleteTimer(true);
+        } else {
+          this.workspace.releaseBatchDelete(batch);
+        }
+        Haptics.selection();
       }
-    } finally {
-      this.batchBusy = false;
+    );
+    this.batchDeleteTimer = setTimeout(() => {
+      this.batchDeleteTimer = -1;
+      if (this.batchDeletePendingItems === batch) {
+        this.batchDeletePendingItems = [];
+        void this.executeCommittedBatchDelete(batch);
+      }
+    }, 5200);
+  }
+
+  private async executeCommittedBatchDelete(targets: readonly TodoWorkspaceItem[]): Promise<void> {
+    if (!targets.length) return;
+    const result = await this.workspace.commitBatchDelete(targets);
+    const summary = summarizeBatchExecution(result.deleted, result.failed);
+    if (summary.kind === 'partial') {
+      Haptics.warning();
+      toastCenter.error(
+        tr('todo_batch_delete_partial_toast')
+          .replace('{done}', String(summary.succeeded))
+          .replace('{total}', String(summary.total))
+          .replace('{failed}', String(summary.failed))
+      );
+      if (this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
+        void this.workspace.refresh().catch(() => undefined);
+      }
+    } else if (summary.kind === 'all_failed' && !result.aborted) {
+      Haptics.warning();
+      const detail = result.lastError ? trError(result.lastError) : '';
+      toastCenter.error(detail && detail !== tr('failed')
+        ? detail
+        : tr('todo_batch_delete_failed_toast').replace('{count}', String(summary.failed)));
+    } else if (summary.kind === 'all_succeeded' && this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
+      void this.workspace.refresh().catch(() => undefined);
     }
   }
 
@@ -1236,6 +1553,8 @@ export struct TodoWorkspacePage {
       void this.runTodoBatchDone(false);
     } else if (actionId === 'reschedule') {
       this.batchRescheduleOpen = !this.batchRescheduleOpen;
+    } else if (actionId === 'delete') {
+      this.confirmTodoBatchDelete();
     } else if (actionId === 'handoff') {
       const picked = this.selectedTodoItems().filter((todo: TodoWorkspaceItem) => !this.completionShown(todo));
       this.batchRescheduleOpen = false;
@@ -1325,7 +1644,13 @@ export struct TodoWorkspacePage {
 
   @Builder batchRescheduleStrip() {
     if (this.batchSelection.active && this.batchRescheduleOpen) {
-      Row({ space: Tokens.spaceS }) {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        justifyContent: FlexAlign.Center,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+      }) {
         Button(tr('batch_reschedule_today'), { type: ButtonType.Capsule })
           .constraintSize({ minHeight: Tokens.controlBar })
           .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
@@ -1362,12 +1687,37 @@ export struct TodoWorkspacePage {
           .enabled(!this.batchBusy)
           .onClick(() => { void this.runTodoBatchReschedule('next_week'); })
           .id('todos.batch.reschedule.next_week')
+        Button(tr('batch_reschedule_pick_date'), { type: ButtonType.Capsule })
+          .constraintSize({ minHeight: Tokens.controlBar })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+          .fontSize(Tokens.typeSize('caption', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor(Colors.sheetControl)
+          .fontColor(Colors.link)
+          .enabled(!this.batchBusy)
+          .onClick(() => { this.openTodoBatchDatePicker(); })
+          .id('todos.batch.reschedule.pick_date')
+        Button(tr('batch_reschedule_no_date'), { type: ButtonType.Capsule })
+          .constraintSize({ minHeight: Tokens.controlBar })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+          .fontSize(Tokens.typeSize('caption', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor(Colors.sheetControl)
+          .fontColor(this.todoCanClearDue() && !this.batchBusy ? Colors.ink : Colors.tertiary)
+          .enabled(!this.batchBusy && this.todoCanClearDue())
+          .onClick(() => { void this.runTodoBatchClearDue(); })
+          .id('todos.batch.reschedule.no_date')
       }
+      .constraintSize({ maxWidth: 640 })
       .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
       .backgroundColor(Colors.elevatedGlass)
       .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-      .borderRadius(Tokens.radiusCapsule)
-      .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.floatingBorder(nativeEnvironment.dark), radius: Tokens.radiusCapsule })
+      .borderRadius(Tokens.radiusPanel)
+      .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.floatingBorder(nativeEnvironment.dark), radius: Tokens.radiusPanel })
       .shadow(PhoneStyle.floatingElevation(nativeEnvironment.dark))
       .id('todos.batch.reschedule.strip')
     }
@@ -1765,14 +2115,16 @@ export struct TodoWorkspacePage {
     return section.key==='shelved' ? this.showShelved : this.showDone || this.workspace.statusFilter==='done';
   }
   private foldable(section: TodoWorkspaceSection): boolean {
-    if (!this.hubMode()) return this.workspace.effectiveGroup()==='status' && (section.key==='done' || section.key==='shelved');
+    if (!this.hubMode()) return (this.workspace.effectiveGroup()==='status' || this.dueMode()) && (section.key==='done' || section.key==='shelved');
     return section.key === 'someday' || section.key === TODO_HUB_SECTIONS[1] || (section.key === 'done' && this.workspace.hubChoice !== 'done');
   }
   private sectionCount(binding: BoundTodoSection): number {
+    if (this.dueMode() && binding.value.displayCount >= 0) return binding.value.displayCount;
     if (this.hubMode() && binding.value.key === 'needs_you') return this.workspace.hubCounts?.needsYou || 0;
     return binding.rows.reduce((n: number, r: BoundRow<TodoWorkspaceGroup>) => n + r.value.members.length, 0);
   }
   private sectionTint(key:string):ResourceColor {
+    if (key==='overdue') return Colors.danger;
     if (key==='needs_you') return Colors.needs;
     if (key==='working' || key==='waiting') return Colors.working;
     if (key==='just_done' || key==='just_finished' || key==='check') return Colors.unread;
@@ -1785,7 +2137,7 @@ export struct TodoWorkspacePage {
         .minFontScale(Tokens.typeMinScale('sectionHeader'))
         .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
         .fontWeight(600)
-        .fontColor(this.phoneList && !this.hubMode() ? Colors.secondary : Colors.ink)
+        .fontColor(binding.value.key === 'overdue' ? Colors.danger : (this.phoneList && !this.hubMode() ? Colors.secondary : Colors.ink))
       Text(String(this.sectionCount(binding)))
         .fontSize(Tokens.typeSize('caption', this.listCompact()))
         .minFontScale(Tokens.typeMinScale('caption'))
@@ -1844,7 +2196,7 @@ export struct TodoWorkspacePage {
     Menu() {
       MenuItemGroup({ header: tr('todo_group_by') }) {
         ForEach(this.groupKeys(), (key: string) => {
-          MenuItem({ content: tr(key === 'hub' ? 'flow_todo_hub' : 'todo_group_' + key) }).selected(this.workspace.effectiveGroup() === key).selectIcon(true)
+          MenuItem({ content: tr(this.groupLabelKey(key)) }).selected(this.workspace.effectiveGroup() === key).selectIcon(true)
             .onClick(() => { Haptics.selection(); this.workspace.setGroupBy(key); }).id('todos.group.' + key)
         }, (key: string) => key)
       }
@@ -2685,7 +3037,7 @@ export struct TodoWorkspacePage {
   @Builder groupMenu() {
     Menu() {
       ForEach(this.groupKeys(),(key:string) => {
-        MenuItem({content:tr(key==='hub' ? 'flow_todo_hub' : 'todo_group_'+key)}).selected(this.workspace.effectiveGroup()===key).selectIcon(true)
+        MenuItem({content:tr(this.groupLabelKey(key))}).selected(this.workspace.effectiveGroup()===key).selectIcon(true)
           .onClick(() => { Haptics.selection(); this.workspace.setGroupBy(key); }).id('todos.group.'+key)
       },(key:string) => key)
     }
@@ -2761,6 +3113,8 @@ export struct TodoWorkspacePage {
       Button({type:ButtonType.Normal}) {
         Row({space:Tokens.spaceXs}) {
           if (this.workspace.effectiveGroup()==='status') SymbolGlyph($r('sys.symbol.list_checkmark'))
+            .fontSize(Tokens.cappedFontVp('secondary', nativeEnvironment.fontScale, this.listCompact())).fontColor([Colors.link]).accessibilityLevel('no')
+          else if (this.workspace.effectiveGroup()==='due') SymbolGlyph(Symbols.calendar)
             .fontSize(Tokens.cappedFontVp('secondary', nativeEnvironment.fontScale, this.listCompact())).fontColor([Colors.link]).accessibilityLevel('no')
           else SymbolGlyph(this.workspace.effectiveGroup()==='direction' ? $r('sys.symbol.pin') : Symbols.folder)
             .fontSize(Tokens.cappedFontVp('secondary', nativeEnvironment.fontScale, this.listCompact())).fontColor([Colors.link]).accessibilityLevel('no')
@@ -2945,6 +3299,25 @@ export struct TodoWorkspacePage {
             }
           }.id(section.key)
         }, (section: BoundTodoSection) => this.todoSectionKey(section))
+        if (this.dueMode() && this.sectionBindings.length > 0 && this.workspace.dueUndatedCount(this.clock, this.weekStart) > 0) ListItemGroup() {
+          ListItem() {
+            Row({ space: Tokens.spaceXs }) {
+              SymbolGlyph(Symbols.calendar)
+                .fontSize('12vp')
+                .fontColor([Colors.secondary])
+                .accessibilityLevel('no')
+              Text(tr('todo_due_undated_footer').replace('{count}', String(this.workspace.dueUndatedCount(this.clock, this.weekStart))))
+                .fontSize(Tokens.typeSize('caption', this.listCompact()))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+                .fontFeature(Tokens.tabularNumerals)
+            }
+            .width('100%')
+            .padding({ left: this.phoneList ? 20 : 8, right: 8, top: Tokens.spaceSm, bottom: Tokens.spaceS })
+            .id('todos.due.undated_footer')
+          }
+        }
         if (!this.sectionBindings.length && !this.workspace.loading) ListItemGroup() {
           ListItem() {
             PersonaEmptyState({
