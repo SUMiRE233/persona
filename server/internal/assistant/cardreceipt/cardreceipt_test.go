@@ -43,7 +43,7 @@ func TestDenyAppendsFeedbackWithLocalizedLabel(t *testing.T) {
 	}
 
 	en := Deny(i18n.En, KindPlan, ActorDispatcher, "use the JSON format")
-	if !strings.Contains(en, "dispatching conversation") || !strings.Contains(en, "Feedback: use the JSON format") {
+	if !strings.Contains(en, "your supervising conversation") || !strings.Contains(en, "Feedback: use the JSON format") {
 		t.Fatalf("en dispatcher receipt wrong: %q", en)
 	}
 
