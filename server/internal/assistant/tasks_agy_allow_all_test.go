@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,17 +13,23 @@ import (
 
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // agy workers run in Allow all, as Claude Code's do: in a terminal pane nobody answers agy's own approval prompt, and
 // the node starts it with --dangerously-skip-permissions (node/workagent.go); on the companion it passes explicit
 // bypassPermissions so runtime.js never falls back to settings.json ("default"). A mode the plan names stays.
 func TestPlannedAgyTaskAllowsAll(t *testing.T) {
-	for _, tc := range []struct{ name, permission, want string }{
-		{"unset", "", "bypassPermissions"},
-		{"named acceptEdits", "acceptEdits", "acceptEdits"},
-		{"named default", "default", "default"},
-		{"named plan", "plan", "plan"},
+	for _, tc := range []struct {
+		name        string
+		permission  string
+		want        string
+		wantRefused bool // G19: an explicit plan is a read-only intent agy cannot enforce
+	}{
+		{"unset", "", "bypassPermissions", false},
+		{"named acceptEdits", "acceptEdits", "acceptEdits", false},
+		{"named default", "default", "default", false},
+		{"named plan", "plan", "plan", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -39,7 +46,23 @@ func TestPlannedAgyTaskAllowsAll(t *testing.T) {
 					t.Fatalf("card = %+v, want permission %s", p.Tasks[0], tc.want)
 				}
 				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
-					t.Fatal(err)
+					if !tc.wantRefused {
+						t.Fatal(err)
+					}
+					var re *rpc.Error
+					if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+						t.Fatalf("named plan agy start = %v, want readonly_unsupported", err)
+					}
+					f.mu.Lock()
+					n := len(f.starts)
+					f.mu.Unlock()
+					if n != 0 {
+						t.Fatalf("G19-refused named-plan agy start launched %d agent(s): %v", n, f.starts)
+					}
+					return
+				}
+				if tc.wantRefused {
+					t.Fatal("named plan agy start succeeded; want readonly_unsupported")
 				}
 				synctest.Wait()
 				f.mu.Lock()

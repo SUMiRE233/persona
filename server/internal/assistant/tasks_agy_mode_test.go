@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func strp(v string) *string { return &v }
@@ -123,16 +124,22 @@ func TestStartDefaultsAgyModeRouteValidationAndMerge(t *testing.T) {
 		t.Fatalf("task.AgyMode = %v, want goal", task.AgyMode)
 	}
 
-	// Read-only task matches rule 0 (boost) instead of rule 1 (goal) or rule 2 (teamwork).
+	// G19: a read-only agy task is refused at the unified resolve (agy cannot enforce read-only strongly), so the
+	// rule-0 boost prefix is no longer reachable for it. The writable first-match merge above (goal) still proves
+	// the rule merge; the preview-side equivalent is covered by TestStartDefaultsPreviewReadonlyAgyFailsClosed.
 	ro := agyDefaultsTask()
 	ro.Readonly = true
 	ro.DoneWhen = nil
-	if _, _, err := s.startTaskAgent(ctx, &ro, false); err != nil {
-		t.Fatal(err)
+	if _, _, err := s.startTaskAgent(ctx, &ro, false); err == nil {
+		t.Fatal("read-only agy task started; want readonly_unsupported")
+	} else {
+		var re *rpc.Error
+		if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+			t.Fatalf("read-only agy start = %v, want readonly_unsupported", err)
+		}
 	}
-	roPrompt, _ := startsOf(f)[1]["prompt"].(string)
-	if !strings.HasPrefix(roPrompt, "/boost Split sync layer") {
-		t.Fatalf("read-only rule did not win: prompt=%q", roPrompt)
+	if starts := startsOf(f); len(starts) != 1 {
+		t.Fatalf("refused read-only agy added a start: %v", starts)
 	}
 }
 
@@ -968,11 +975,12 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 
 	t.Run("start_defaults blocks teamwork on readonly and lightweight tasks", func(t *testing.T) {
 		for _, tc := range []struct {
-			name string
-			edit func(*PlanTask)
+			name        string
+			edit        func(*PlanTask)
+			wantRefused bool // G19: readonly intent on agy is refused before agy_mode injection
 		}{
-			{name: "readonly=true", edit: func(p *PlanTask) { p.Readonly = true; p.DoneWhen = nil }},
-			{name: "permission=plan", edit: func(p *PlanTask) { p.Permission = "plan" }},
+			{name: "readonly=true", edit: func(p *PlanTask) { p.Readonly = true; p.DoneWhen = nil }, wantRefused: true},
+			{name: "permission=plan", edit: func(p *PlanTask) { p.Permission = "plan" }, wantRefused: true},
 			{name: "work_mode=research", edit: func(p *PlanTask) { p.Brief = &TaskBrief{WorkModeNow: assistantwire.WorkModeResearch} }},
 			{name: "workload=light", edit: func(p *PlanTask) { p.PlacementConstraints = &assistantwire.PlacementConstraints{Workload: "light"} }},
 		} {
@@ -984,7 +992,20 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 				task := agyDefaultsTask()
 				tc.edit(&task)
 				if _, _, err := s.startTaskAgent(ctx, &task, false); err != nil {
-					t.Fatal(err)
+					if !tc.wantRefused {
+						t.Fatal(err)
+					}
+					var re *rpc.Error
+					if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+						t.Fatalf("%s start = %v, want readonly_unsupported", tc.name, err)
+					}
+					if starts := startsOf(f); len(starts) != 0 {
+						t.Fatalf("%s G19 refusal started %d agent(s): %v", tc.name, len(starts), starts)
+					}
+					return
+				}
+				if tc.wantRefused {
+					t.Fatalf("%s read-only agy task started; want readonly_unsupported", tc.name)
 				}
 				if got, _ := startsOf(f)[0]["prompt"].(string); strings.HasPrefix(got, "/teamwork") {
 					t.Fatalf("%s auto-enabled /teamwork: %q", tc.name, got)
@@ -995,7 +1016,8 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 			})
 		}
 
-		// Boost still works on a read-only non-inbox/non-guest agy task via start_defaults.
+		// G19: a read-only agy task with a boost policy is refused at resolution instead of receiving /boost;
+		// the writable boost/goal/teamwork injection paths are covered by the other agy_mode tests.
 		s, f := agyDefaultsHub(t)
 		stubStartDefaults(s, func(StartFacts) (StartDefaults, bool) {
 			return StartDefaults{AgyMode: "boost", By: "Policy"}, true
@@ -1003,11 +1025,16 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 		ro := agyDefaultsTask()
 		ro.Readonly = true
 		ro.DoneWhen = nil
-		if _, _, err := s.startTaskAgent(ctx, &ro, false); err != nil {
-			t.Fatal(err)
+		if _, _, err := s.startTaskAgent(ctx, &ro, false); err == nil {
+			t.Fatal("read-only agy boost task started; want readonly_unsupported")
+		} else {
+			var re *rpc.Error
+			if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+				t.Fatalf("read-only agy boost start = %v, want readonly_unsupported", err)
+			}
 		}
-		if got, _ := startsOf(f)[0]["prompt"].(string); !strings.HasPrefix(got, "/boost Split sync layer") {
-			t.Fatalf("read-only agy task did not receive boost: %q", got)
+		if starts := startsOf(f); len(starts) != 0 {
+			t.Fatalf("refused read-only agy boost added a start: %v", starts)
 		}
 	})
 }

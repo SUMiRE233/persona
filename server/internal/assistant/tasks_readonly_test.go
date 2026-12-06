@@ -964,7 +964,9 @@ func TestReadonlyAgyKeepsCodexSandboxAndWritableRegression(t *testing.T) {
 			launchers []proto.Launcher
 			refused   bool
 		}{
-			{name: "companion connected", launchers: companionLaunchers()},
+			{
+				name: "companion connected", launchers: companionLaunchers(), refused: true,
+			},
 			{name: "no companion", launchers: paneLaunchers(), refused: true},
 			{name: "explicit herdr", host: proto.EngineHerdr, launchers: companionLaunchers(), refused: true},
 		} {

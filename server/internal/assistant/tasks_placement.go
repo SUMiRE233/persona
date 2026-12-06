@@ -555,14 +555,17 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	t.Model = resolved.EffectiveModel()
 	configuredMode := resolved.ConfiguredLegacyMode()
 	delete(params, "permission_mode")
-	if !t.preservePermission {
+	if t.Readonly {
+		// The deliberate Claude/Codex read-only delivery keeps the Allow-all mode together with the single
+		// read-only prompt constraint; the readonly ceiling normalization above already capped any explicit
+		// card/caller mode to plan/default. This promotion must survive X3 preservePermission set by an explicit
+		// card edit or continuation inheritance. Prompt-only runtimes such as agy are refused by G19 resolution
+		// before the start reaches this seam.
+		if fit.AllowAll() {
+			t.Permission = "bypassPermissions"
+		}
+	} else if !t.preservePermission {
 		switch {
-		case t.Readonly:
-			// Allow all and the first message's constraint, as for Claude Code: agy's ACP plan mode prompts on every
-			// Bash call (including read-only inspection commands), stalling autonomous tasks. Codex keeps plan.
-			if fit.AllowAll() {
-				t.Permission = "bypassPermissions"
-			}
 		case configuredMode != "" && fit.SupportsPermissionMode(configuredMode):
 			if t.Permission == "" {
 				t.Permission = configuredMode

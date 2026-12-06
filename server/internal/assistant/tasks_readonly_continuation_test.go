@@ -5,11 +5,13 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A read-only continuation keeps the predecessor's permission ceiling. A predecessor already using
@@ -125,6 +127,23 @@ func TestReadonlyContinuationPermissionCeiling(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, err := e.s.toolTaskPlan(context.Background(), "m1", raw)
+			if tc.target == "agy" {
+				// G19: agy cannot enforce read-only strongly, so every read-only continuation onto agy (including
+				// prompt-mode and explicit-mode rows) is refused at the unified resolve with readonly_unsupported
+				// and no start. The permission-ceiling inheritance for strong runtimes stays covered by the
+				// claude/codex rows in this table.
+				var re *rpc.Error
+				if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+					t.Fatalf("agy readonly continuation %s: err=%v, want readonly_unsupported", tc.name, err)
+				}
+				e.f.mu.Lock()
+				n := len(e.f.starts)
+				e.f.mu.Unlock()
+				if n != 0 {
+					t.Fatalf("G19-refused agy continuation started %d agent(s)", n)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("toolTaskPlan: %v", err)
 			}
