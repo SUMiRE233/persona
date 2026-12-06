@@ -836,8 +836,19 @@ func resolveRuntimeChannel(
 					return fbRT, fbCH, SourceLauncherDefault(), chSrc, preferSwitchNotice(n, fbNotice), nil
 				}
 			}
-			// Skip non-explicit actively unhealthy pair when a healthy alternative exists.
-			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) && (!isExplicitSource(merged.runtime.src) || !isExplicitSource(merged.channel.src)) {
+			// Skip an actively unhealthy pair. When the caller explicitly named BOTH dimensions, the dead combination
+			// is refused before start with the machine's healthy alternatives (X6): a fully explicit choice is never
+			// silently switched. Otherwise fall back to a healthy pair and report the switch.
+			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) {
+				if isExplicitSource(merged.runtime.src) && isExplicitSource(merged.channel.src) {
+					return RuntimeDecl{}, ChannelDecl{}, Source{}, Source{}, noNotice, channelUnavailableFailure{
+						Refusal:      fail.NewRefusal(fail.NewCode("launch.channel.not_ready")),
+						machine:      machine.id,
+						channel:      chName,
+						reason:       ChannelBlockNotReady(),
+						alternatives: runnableAlternatives(machine, rtName, chName, merged.model.val, finalCap, facts),
+					}
+				}
 				req := pairRequest{model: merged.model.val, capability: finalCap}
 				rtSrc, chSrc := SourceLauncherDefault(), SourceLauncherDefault()
 				if isExplicitSource(merged.runtime.src) {

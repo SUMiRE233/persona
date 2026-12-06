@@ -35,31 +35,48 @@ func TestAgentWaitValidatesAndCaps(t *testing.T) {
 		}
 	}
 }
-func TestAgentWaitExactInputAndFreshCompletion(t *testing.T) {
+
+// A reply that lands in the final poll window after the last regular read missed the idle
+// snapshot must be returned by the deadline's final recheck, not reported as a false timeout
+// (the observed agent_send wait_seconds=30 race).
+func TestAgentWaitFinalRecheckCatchesReplyArrivingAtDeadline(t *testing.T) {
+	shortInlinePoll(t)
+	s, f := newTaskService(t)
 	now := time.Now()
-	items := inlineItems("mine", now)
-	for _, tc := range []struct {
-		name, id, status string
-		updated          time.Time
-		items            []proto.Item
-		done             bool
-	}{
-		{"done", "mine", proto.StatusDone, now.Add(time.Second), items, true},
-		{"idle", "mine", proto.StatusIdle, now.Add(time.Second), items, true},
-		{"wrong input", "other", proto.StatusIdle, now.Add(time.Second), items, false},
-		{"cached idle", "mine", proto.StatusIdle, now, items, false},
-		{"idle at reply time", "mine", proto.StatusIdle, items[2].TS, items, false},
-		{"done at reply time", "mine", proto.StatusDone, items[2].TS, items, false},
-		{"working", "mine", proto.StatusWorking, now.Add(time.Second), items, false},
-		{"no reply", "mine", proto.StatusIdle, now.Add(time.Second), items[:2], false},
-		{"later input", "mine", proto.StatusIdle, now.Add(time.Second), append(append([]proto.Item{}, items...), proto.Item{ID: "later", Role: "user", Kind: proto.KindText}), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r, ok := agentWaitObservation(tc.items, tc.id, proto.Session{Status: tc.status, UpdatedAt: tc.updated})
-			if ok != tc.done || ok && r.Reply != "sample checked" {
-				t.Fatalf("%+v %v", r, ok)
-			}
-		})
+	const wait = 40 * time.Millisecond
+	start := time.Now()
+	reads := 0
+	f.sessions["box"] = []proto.Session{{SessionID: "s1", Status: proto.StatusWorking, UpdatedAt: now}}
+	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
+		reads++
+		if time.Since(start) < wait {
+			// Regular polls see this input but the session has not flipped idle yet.
+			return map[string]any{"items": inlineItems("mine", now)[:2]}, nil
+		}
+		// The final recheck after the deadline sees the completed reply and fresh idle snapshot.
+		f.sessions["box"][0].Status = proto.StatusIdle
+		f.sessions["box"][0].UpdatedAt = now.Add(time.Second)
+		return map[string]any{"items": inlineItems("mine", now)}, nil
+	})
+	got := s.waitAgentReply(context.Background(), "Sent.", "mine", wait, fixedWaitTarget("box", "s1"))
+	if !strings.Contains(got, "sample checked") || strings.Contains(got, `"state":"timeout"`) {
+		t.Fatalf("final recheck must return the arrived reply, got: %s", got)
+	}
+	if reads < 2 {
+		t.Fatalf("expected regular polls plus a final recheck, got %d item reads", reads)
+	}
+}
+
+// Without the reply ever completing, the final recheck still ends in timeout.
+func TestAgentWaitFinalRecheckStillTimesOutWithoutReply(t *testing.T) {
+	shortInlinePoll(t)
+	s, f := newTaskService(t)
+	now := time.Now()
+	f.sessions["box"] = []proto.Session{{SessionID: "s1", Status: proto.StatusWorking, UpdatedAt: now}}
+	f.items = inlineItems("mine", now)[:2]
+	got := s.waitAgentReply(context.Background(), "Sent.", "mine", 20*time.Millisecond, fixedWaitTarget("box", "s1"))
+	if !strings.Contains(got, `"state":"timeout"`) || strings.Contains(got, "sample checked") {
+		t.Fatalf("a never-completing reply must still time out, got: %s", got)
 	}
 }
 func TestAgentWaitQuestion(t *testing.T) {

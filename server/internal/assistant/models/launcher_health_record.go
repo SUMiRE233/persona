@@ -370,7 +370,13 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		if before != HealthNotLoggedIn {
 			rec.SignedOutAt = time.Time{} // a sign-in check of an earlier signed-out run says nothing of this one
 		}
-		if r.SignInChecked() {
+		if r.SignInChecked() || r.Source == HealthSourceStart {
+			// An explicit sign-in check or a coded refusal is direct sign-out evidence. A native start that the CLI
+			// itself refuses with a sign-in / auth-refresh error is equally direct runtime evidence that the channel's
+			// credentials are invalid (X6): record the sign-out time so the catalog projection, pair selection and
+			// dispatch skip this channel for HealthSignedOutTrust and fall back to a healthy combination instead of
+			// listing it and failing the next start. A check or a turn whose words merely mention sign-in stays weak
+			// evidence and hides nothing (#24277).
 			rec.SignedOutAt = at
 		}
 		rec.State = HealthNotLoggedIn

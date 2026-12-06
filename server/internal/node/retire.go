@@ -90,7 +90,7 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 			return n.closeRuntimeWithCause(ctx, h, id, cause)
 		}
 	}
-	unlock, _, ok, err := n.stoppable(id, true)
+	unlock, agentRow, ok, err := n.stoppable(id, true)
 	if err != nil {
 		return false, err
 	}
@@ -113,6 +113,9 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 	if err := n.closeWithCause(ctx, id, cause); err != nil {
 		return false, err
 	}
+	// X10: remove this Claude session's isolated per-session plan directory (<cwd>/.persona/plans/<id>) and its
+	// merged plan-settings file. Precise by session id; other sessions' plan dirs and the global plans folder stay.
+	n.cleanupClaudePlansIsolation(id, agentRow.Cwd)
 	return true, nil
 }
 

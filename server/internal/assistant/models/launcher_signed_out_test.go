@@ -11,27 +11,35 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Only an explicit sign-in check's "signed out" keeps a native channel out of the pickers and of dispatch, and only for
-// healthSignedOutTrust (#24277): the check's not_logged_in flag or a start the node refused by code counts; an error's
-// words do not, and do not wipe a check's either; a pass clears it.
+// A native channel is kept out of the pickers and of dispatch for healthSignedOutTrust when there is direct
+// sign-out evidence: an explicit sign-in check's not_logged_in flag, a start the node refused by code, or (X6) a
+// native start the CLI refuses with a sign-in / auth-refresh error. A check or a turn whose error words merely say
+// "not logged in" stays weak evidence and hides nothing (#24277); a pass clears the sign-out time.
 func TestSignedOutNeedsASignInCheck(t *testing.T) {
 	h := newHealthCleanupHost(t)
 	h.standalone = true
 	c := New(h)
 	ctx := t.Context()
-	words := HealthResult{Agent: "claude", Err: "Not logged in · Please run /login", Source: HealthSourceStart}
+	startWords := HealthResult{Agent: "claude", Err: "Not logged in · Please run /login", Source: HealthSourceStart}
+	// A check-shell failure whose words mention sign-in but carry no explicit not_logged_in flag is still weak evidence.
+	checkWords := HealthResult{Agent: "claude", Err: "Not logged in · Please run /login", Source: HealthSourceCheck}
 
-	r := c.RecordHealth(ctx, "box", "claude", words)
+	r := c.RecordHealth(ctx, "box", "claude", checkWords)
 	if r.State != HealthNotLoggedIn || r.ChannelKind != proto.ChannelNative || r.SignedOut(time.Now()) || r.UnusableForDispatch() {
-		t.Fatalf("words alone: %+v", r)
+		t.Fatalf("check-shell words alone must stay weak evidence: %+v", r)
+	}
+	// A real start refused with sign-in words is direct evidence that the channel's credentials are invalid (X6).
+	r = c.RecordHealth(ctx, "box", "claude", startWords)
+	if r.State != HealthNotLoggedIn || r.ChannelKind != proto.ChannelNative || !r.SignedOut(time.Now()) || !r.UnusableForDispatch() {
+		t.Fatalf("a native start sign-in refusal must count as signed out: %+v", r)
 	}
 	r = c.RecordHealth(ctx, "box", "claude", HealthResult{Agent: "claude", NotLoggedIn: true, Err: "not logged in", Source: HealthSourceCheck})
 	checked := r.SignedOutAt
 	if checked.IsZero() || !r.SignedOut(time.Now()) || !r.UnusableForDispatch() || r.Failing() {
 		t.Fatalf("sign-in check: %+v", r)
 	}
-	if r = c.RecordHealth(ctx, "box", "claude", words); !r.SignedOutAt.Equal(checked) || !r.UnusableForDispatch() {
-		t.Fatalf("words after the check: %+v", r)
+	if r = c.RecordHealth(ctx, "box", "claude", startWords); !r.SignedOut(time.Now()) || !r.UnusableForDispatch() || r.SignedOutAt.IsZero() {
+		t.Fatalf("a start sign-in refusal after the check keeps the channel signed out: %+v", r)
 	}
 	if r.SignedOut(checked.Add(HealthSignedOutTrust)) {
 		t.Fatal("a sign-in check counts past healthSignedOutTrust")
@@ -46,8 +54,8 @@ func TestSignedOutNeedsASignInCheck(t *testing.T) {
 	if !c.SignedInSince(ctx, "box", "claude", refused) || c.SignedInSince(ctx, "box", "claude", time.Now().Add(time.Minute)) {
 		t.Fatal("SignedInSince does not follow the pass's time")
 	}
-	if r = c.RecordHealth(ctx, "box", "claude", words); r.UnusableForDispatch() {
-		t.Fatalf("a new signed-out run kept the earlier check: %+v", r)
+	if r = c.RecordHealth(ctx, "box", "claude", startWords); !r.UnusableForDispatch() || !r.SignedOut(time.Now()) {
+		t.Fatalf("a new start sign-in refusal after the pass signs the channel out again: %+v", r)
 	}
 
 	for _, code := range []string{proto.CodeClaudeNotLoggedIn, proto.CodeCodexNotLoggedIn} {

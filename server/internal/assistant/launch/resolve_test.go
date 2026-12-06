@@ -814,7 +814,7 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit unhealthy pair still proceeds for manual repair", func(t *testing.T) {
+	t.Run("explicit unhealthy pair is refused with healthy alternatives (X6)", func(t *testing.T) {
 		facts := factsWithDefaults(t, launch.CapabilityWorkspace(), launch.PromptReadonlyDenied(), emptyDefaults, emptyDefaults, unhealthyClaudeGW)
 		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().
 			WithRuntime(mustRuntime(t, "claude")).
@@ -825,10 +825,19 @@ func TestResolveUnhealthyPairExcludedFromDefaultCandidates(t *testing.T) {
 			WithExecution(exec).
 			Build())
 
-		resolved := domaintest.Ok(t, launch.Resolve(draft, facts))
-		got := launchtest.ReadResolved(resolved)
-		if got.Runtime != "claude" || got.Channel != "gw-alpha" {
-			t.Fatalf("explicit unhealthy pair got %+v, want claude+gw-alpha", got)
+		res := launch.Resolve(draft, facts)
+		if code := domaintest.Fails(t, res); code != "refused launch.channel.not_ready" {
+			t.Fatalf("explicit unhealthy pair code = %q, want refused launch.channel.not_ready", code)
+		}
+		_, errFail := outcome.Unpack(res)
+		detail := launchtest.ReadFailure(errFail)
+		if detail.Channel != "gw-alpha" || len(detail.Alternatives) == 0 {
+			t.Fatalf("refusal must name the dead channel and list healthy alternatives: %+v", detail)
+		}
+		for _, alt := range detail.Alternatives {
+			if alt.Runtime == "claude" && alt.Channel == "gw-alpha" {
+				t.Fatalf("alternatives must not include the refused unhealthy pair: %+v", detail.Alternatives)
+			}
 		}
 	})
 }
