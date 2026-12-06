@@ -770,6 +770,29 @@ test('a bare 404 before any work sends the same prompt again and shows one user 
   assert.equal(texts[1].client_msg_id, 'nf-retry')
 })
 
+test('a bare 404 whose resend is empty publishes a retryable turn error', async (t) => {
+  const { node, row, calls, items, idle } = await fixture(t, { initialCount: 1, promptPlan: [
+    { export: true, streamOnly: true, reply: NOT_FOUND_LINE },
+    { export: true, thinking: 'Thinking', reply: '\n' },
+    { export: true, reply: 'Next answer.' },
+  ] })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Please answer.' })
+  await until('empty-response failure published', () => idle() && row()?.turn_error)
+  assert.equal(calls().filter((call) => call.method === 'session/prompt').length, 2)
+  assert.match(row().turn_error, /no response returned.*try again/i)
+  assert.equal(row().turn_error_after_work, false)
+  const page = (await items()).items
+  assert.equal(page.filter((item) => item.text === 'Please answer.').length, 1)
+  assert.equal(page.some((item) => item.role === 'assistant' && item.text?.includes('NOT_FOUND')), false)
+  const notice = page.find((item) => item.kind === 'notice' && /no response returned.*try again/i.test(item.text))
+  assert.ok(notice)
+
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Next request.' })
+  await until('successor settled', () => idle() && row()?.last_text === 'Next answer.')
+  assert.equal(row().turn_error, undefined)
+  assert.ok((await items()).items.some((item) => item.id === notice.id && item.text === notice.text))
+})
+
 const toolThen404 = { export: true, streamOnly: true, toolStart: true, calls: [{ name: 'run_command', args: {} }],
   toolOutput: 'command output', reply: NOT_FOUND_LINE }
 
