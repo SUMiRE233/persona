@@ -98,7 +98,9 @@ func TestSensitivityFromDeclarations(t *testing.T) {
 	if cb("ext_bad") != toolfold.SensitivityNormal {
 		t.Error("invalid declaration value must default to Normal")
 	}
-	if cb("secret_run") != toolfold.SensitivityHigh {
-		t.Error("built-in S2 must stay High even with a declaration map present")
+	// The declaration callback supplies only manifest classes; composition with the exact built-in table happens
+	// in toolfold.SensitivityOf, which is what the production BaselineDenied/FilterBaseline path calls.
+	if got := toolfold.SensitivityOf("secret_run", cb); got != toolfold.SensitivityHigh {
+		t.Errorf("built-in S2 must stay High after composition, got %s", got)
 	}
 }

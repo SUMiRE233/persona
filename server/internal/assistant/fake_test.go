@@ -1510,6 +1510,16 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	if f.settings != nil {
 		setSettings(t, s, func(v *Settings) { *v = *f.settings })
 	}
+	// ST4 flips the product default of assistant.tool_folding to on (an unset pointer reads as on via
+	// toolfold.ToolFoldingEnabled). The historical root suite pins the explicit-off legacy marks and tool flows;
+	// the ST4 scene/S2 matrix and the default-on resolution are covered in the toolfold/foldadapt/extension/
+	// mcpserver test packages. A root test that exercises the new default sets ToolFolding itself.
+	setSettings(t, s, func(v *Settings) {
+		if v.ToolFolding == nil {
+			off := false
+			v.ToolFolding = &off
+		}
+	})
 	return s
 }
 
