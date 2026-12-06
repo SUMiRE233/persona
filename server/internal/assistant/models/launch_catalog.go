@@ -567,13 +567,12 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 	caller := req.Caller
 	caller.Ceiling = cmp.Or(strings.TrimSpace(caller.Ceiling), "full")
 	hasCompanion := liveKnown && hasCompanionInList(list)
-	if req.FailClosedReadonly {
-		// Unified fail-closed capability gate (G19): do not grant the prompt-only soft constraint via the host or
-		// the managed-Antigravity companion heuristics. The resolver then refuses a prompt-only readonly pair with
-		// launch.runtime.readonly_unsupported and the alternatives it computed from this machine's catalog.
-		caller.PromptReadonly = false
-	} else {
-		caller.PromptReadonly = caller.PromptReadonly || hostRuntime
+	// An engine host that enforces readonly through its bridge (hostRuntime) keeps the prompt-only allowance:
+	// the bridge itself provides the strong constraint. The FailClosedReadonly gate only removes the soft
+	// Antigravity companion/managed heuristic, so an agy (or other prompt-only work agent) readonly request is
+	// refused with readonly_unsupported and the machine's alternatives instead of a bypass+prompt silent start.
+	caller.PromptReadonly = caller.PromptReadonly || hostRuntime
+	if !req.FailClosedReadonly {
 		if !caller.PromptReadonly && targetMachine != "" && !proto.IsEngineHost(strings.TrimSpace(draftIn.Host)) {
 			exp := cmp.Or(strings.TrimSpace(draftIn.Launcher), presetLauncher, spaceDefs.Launcher, modelDefs.Launcher)
 			a, ok := d.Alias(exp)

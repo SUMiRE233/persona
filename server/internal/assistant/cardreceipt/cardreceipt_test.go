@@ -9,13 +9,13 @@ import (
 
 func TestDenyNamesTheActualActorInEveryLocale(t *testing.T) {
 	langs := []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja}
-	actors := []Actor{ActorOwner, ActorDispatcher, ActorChain, ActorPolicy, ActorDefault}
-	kinds := []Kind{KindPlan, KindPermission}
+	actors := []string{ActorOwner, ActorDispatcher, ActorChain, ActorPolicy, ActorDefault}
+	kinds := []string{KindPlan, KindPermission}
 	for _, lang := range langs {
 		for _, kind := range kinds {
 			for _, actor := range actors {
 				prefix := Prefix(lang, kind, actor)
-				key := "agent-receipts." + string(kind) + "_prefix_" + string(actor)
+				key := "agent-receipts." + kind + "_prefix_" + actor
 				if prefix == key {
 					t.Errorf("%s/%s/%s: renderer returned the raw key %q (catalog missing)", lang, kind, actor, key)
 				}
@@ -89,7 +89,7 @@ func TestActorFromAnsweredBy(t *testing.T) {
 		name              string
 		answeredBy        string
 		dispatcher, chain bool
-		want              Actor
+		want              string
 	}{
 		{"owner app answer", "", false, false, ActorOwner},
 		{"owner terminal", "terminal", false, false, ActorOwner},

@@ -123,12 +123,8 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	// conversations keep the visible-result delivery proof below (#15566/#17728), and the owner-gate/delivery
 	// checks in toolTaskReview still run for every verdict.
 	if space, inSpace := s.selfSpace(ctx, self); inSpace && strings.TrimSpace(space) != "" {
-		if reviewgate.CanCloseSpaceConsumedReadonly(reviewgate.DispatcherReadonlyFacts{
-			ReviewerIsOrigin:  self == t.Origin,
-			ReviewerInSpace:   true,
-			Readonly:          p.Tasks[i].Readonly,
-			HasReviewEvidence: strings.TrimSpace(in.Reason) != "" || strings.TrimSpace(in.Note) != "",
-		}) {
+		hasEvidence := strings.TrimSpace(in.Reason) != "" || strings.TrimSpace(in.Note) != ""
+		if reviewgate.CanCloseSpaceConsumedReadonly(self == t.Origin, true, p.Tasks[i].Readonly, hasEvidence) {
 			return nil, nil
 		}
 	}

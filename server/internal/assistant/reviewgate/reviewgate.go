@@ -13,22 +13,12 @@
 //persona:layer library
 package reviewgate
 
-// DispatcherReadonlyFacts are the trusted facts the root review flow gathered before the gate.
-type DispatcherReadonlyFacts struct {
-	// ReviewerIsOrigin says the conversation calling task_review is the task's Origin, i.e. the party that
-	// dispatched the work and owns its result.
-	ReviewerIsOrigin bool
-	// ReviewerInSpace says that origin is a space (track kind=space) conversation rather than the owner's main
-	// chat or an ordinary conversation. Space conversations consume their dispatched read-only results themselves.
-	ReviewerInSpace bool
-	// Readonly says the started plan assignment is a read-only task (no writes).
-	Readonly bool
-	// HasReviewEvidence says the accepted review records what was verified (a non-empty reason or note).
-	HasReviewEvidence bool
-}
-
 // CanCloseSpaceConsumedReadonly reports whether a bare accepted may close the task through the space
-// dispatcher-self-consumption path. Work-settlement and owner-gate checks are enforced by the surrounding flow.
-func CanCloseSpaceConsumedReadonly(f DispatcherReadonlyFacts) bool {
-	return f.ReviewerIsOrigin && f.ReviewerInSpace && f.Readonly && f.HasReviewEvidence
+// dispatcher-self-consumption path. The arguments are the trusted facts the root review flow gathered:
+// reviewerIsOrigin says the calling conversation is the task's Origin; reviewerInSpace says that origin is a
+// space track conversation; readonly says the started plan assignment is read-only; hasReviewEvidence says the
+// accepted review records a non-empty reason or note. Work-settlement and owner-gate checks are enforced by the
+// surrounding review flow.
+func CanCloseSpaceConsumedReadonly(reviewerIsOrigin, reviewerInSpace, readonly, hasReviewEvidence bool) bool {
+	return reviewerIsOrigin && reviewerInSpace && readonly && hasReviewEvidence
 }

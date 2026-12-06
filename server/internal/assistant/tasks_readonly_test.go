@@ -807,10 +807,12 @@ func readonlyCompanionService(t *testing.T) (*Service, *fakeHub) {
 	return s, f
 }
 
-// A read-only agy task the computer's Antigravity companion runs starts there at once, pinned to it (host agy), with
-// bypassPermissions and the first-message read-only constraint (matching Claude Code) under both sandbox and prompt
-// modes, whether it names the agy launcher or a tier resolving to it. Without the companion, or with a terminal host
-// named, it is refused when planned; a companion that went away fails the start instead of opening a pane.
+// A read-only agy task on the Antigravity companion (or a tier resolving to it) is now failed closed by the
+// unified capability gate (G19): agy cannot enforce readonly strongly, so FailClosedReadonly makes plan
+// resolution return readonly_unsupported with the machine's enforceable alternatives and nothing starts, instead
+// of the old bypassPermissions plus first-message constraint silent writable start. The same refusal holds
+// without the companion and with a terminal/herdr host named. Codex hard sandbox and writable agy keep their
+// paths in TestReadonlyAgyKeepsCodexSandboxAndWritableRegression.
 func TestReadonlyAgyTaskStartsOnCompanion(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -821,15 +823,14 @@ func TestReadonlyAgyTaskStartsOnCompanion(t *testing.T) {
 		refused   bool // readonly_unsupported when planned
 		mode      string
 	}{
-		{name: "agy launcher sandbox", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), mode: "bypassPermissions"},
-		{name: "simple tier sandbox", task: func(p *PlanTask) { p.Tier = "simple" }, launchers: companionLaunchers(), mode: "bypassPermissions"},
-		{name: "prompt mode", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), prompt: true,
-			mode: "bypassPermissions"},
+		{name: "agy launcher companion fails closed", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), refused: true},
+		{name: "simple tier companion fails closed", task: func(p *PlanTask) { p.Tier = "simple" }, launchers: companionLaunchers(), refused: true},
+		{name: "prompt mode companion still fails closed", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), prompt: true, refused: true},
 		{name: "no companion", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: paneLaunchers(), refused: true},
 		{name: "herdr named", task: func(p *PlanTask) { p.Launcher, p.Host = "agy", proto.EngineHerdr }, launchers: companionLaunchers(),
 			refused: true},
 		{name: "companion went away", task: func(p *PlanTask) { p.Launcher = "agy" }, launchers: companionLaunchers(), away: true,
-			mode: "bypassPermissions"},
+			refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

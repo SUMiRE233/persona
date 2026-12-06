@@ -171,7 +171,7 @@ func (s *Service) custodyCapabilityLevel(ctx context.Context, machine, session s
 // cardAnswerActor classifies the conversation self that settled card ix as the child's direct dispatcher or an upper
 // custody-chain rung, reading the chain nearest the child to main. An unreadable chain defaults to the dispatching
 // supervision side: an assistant answer is never the owner's phone action.
-func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, self string) cardreceipt.Actor {
+func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, self string) string {
 	if self == "" {
 		return cardreceipt.ActorOwner
 	}
@@ -207,7 +207,7 @@ func (s *Service) fillDenialReceipt(ctx context.Context, ix *proto.Interaction, 
 	if r == nil || r.ReceiptMessage != "" {
 		return
 	}
-	var kind cardreceipt.Kind
+	var kind string
 	var note string
 	denied := false
 	switch ix.Kind {
