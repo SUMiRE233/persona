@@ -1218,7 +1218,7 @@
         },
         "close": {
           "type": "boolean",
-          "description": "also close its agent on the computer (asks the user on the phone first); default false: archive only"
+          "description": "close its agent on the computer; direct for agents the caller dispatched or supervises; phone confirmation only for an agent outside the caller's custody chain; default false: archive only"
         }
       }
     },

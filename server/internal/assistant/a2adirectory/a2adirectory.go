@@ -1,9 +1,9 @@
 // Package a2adirectory owns the pure projection rules for the a2a_sessions tool: the
 // default Space scope, deterministic ordering, entry limits and output-size budgets. The
 // root assistant package does the IO (node session lists, privacy and capability filters)
-// and maps its session rows to Peer; this package decides which peers the response keeps
-// and how large the session array may grow, so the volume contract is unit-testable
-// without a Service harness.
+// and maps its session rows to assistantwire.A2ASessionPeer; this package decides which
+// peers the response keeps and how large the session array may grow, so the volume contract
+// is unit-testable without a Service harness.
 //
 //persona:layer library
 package a2adirectory
@@ -13,6 +13,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // Scope values for the optional a2a_sessions scope parameter.
@@ -38,25 +40,13 @@ const (
 // ErrInvalidScope is returned for an unknown scope value.
 var ErrInvalidScope = errors.New("invalid scope: use space, main, or all")
 
-// Peer is the IO-free projection of one discoverable A2A peer session. Its JSON tags match
-// the root tool response's peer objects (machine_id/session_id/title/agent/status/
-// assistant/space) so byte budgets measured here apply to the wire output.
-type Peer struct {
-	MachineID string `json:"machine_id"`
-	SessionID string `json:"session_id"`
-	Title     string `json:"title"`
-	Agent     string `json:"agent,omitempty"`
-	Status    string `json:"status"`
-	Assistant bool   `json:"assistant,omitempty"`
-	Space     string `json:"space,omitempty"`
-}
-
 // ResolveScope maps the optional request ("" means the default) and the caller's Space to
 // the effective scope. A caller inside a named Space defaults to that Space (the X9
 // closure); a caller with no Space (the main conversation or a runtime peer) defaults to
-// all, preserving the global control-plane directory.
+// all, preserving the global control-plane directory. The requested value is matched
+// case-insensitively after trimming.
 func ResolveScope(callerSpace, requested string) (string, error) {
-	switch strings.TrimSpace(requested) {
+	switch strings.ToLower(strings.TrimSpace(requested)) {
 	case "":
 		if strings.TrimSpace(callerSpace) != "" {
 			return ScopeSpace, nil
@@ -74,11 +64,11 @@ func ResolveScope(callerSpace, requested string) (string, error) {
 }
 
 // Filter applies the scope, a deterministic order and the entry limit. It returns the kept
-// peers (oldest deterministic prefix after sorting), the total count after scope filtering
-// and before limiting, and whether the limit truncated the list. limit <= 0 uses
+// peers (deterministic prefix after sorting), the total count after scope filtering and
+// before limiting, and whether the limit truncated the list. limit <= 0 uses
 // DefaultSessionLimit; values above MaxSessionLimit are clamped.
-func Filter(peers []Peer, callerSpace, scope string, limit int) (kept []Peer, total int, truncated bool) {
-	filtered := make([]Peer, 0, len(peers))
+func Filter(peers []assistantwire.A2ASessionPeer, callerSpace, scope string, limit int) (kept []assistantwire.A2ASessionPeer, total int, truncated bool) {
+	filtered := make([]assistantwire.A2ASessionPeer, 0, len(peers))
 	for _, p := range peers {
 		switch scope {
 		case ScopeSpace:
@@ -91,7 +81,7 @@ func Filter(peers []Peer, callerSpace, scope string, limit int) (kept []Peer, to
 			}
 		case ScopeAll:
 		default:
-			// ResolveScope validates before Filter; treat an unknown scope as no match.
+			// ResolveScope validates before Filter; an unknown scope matches nothing.
 			continue
 		}
 		filtered = append(filtered, p)
@@ -122,7 +112,7 @@ func Filter(peers []Peer, callerSpace, scope string, limit int) (kept []Peer, to
 // CapToBytes trims the deterministic peer prefix until the JSON encoding of the peer array
 // fits maxBytes (a non-positive max uses MaxPeerJSONBytes). It returns the kept peers and
 // the encoded byte length of the final array.
-func CapToBytes(peers []Peer, maxBytes int) ([]Peer, int) {
+func CapToBytes(peers []assistantwire.A2ASessionPeer, maxBytes int) ([]assistantwire.A2ASessionPeer, int) {
 	if maxBytes <= 0 {
 		maxBytes = MaxPeerJSONBytes
 	}

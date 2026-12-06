@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func TestResolveScopeDefaults(t *testing.T) {
@@ -40,12 +42,12 @@ func TestResolveScopeDefaults(t *testing.T) {
 	}
 }
 
-func peer(machine, session, space, title string) Peer {
-	return Peer{MachineID: machine, SessionID: session, Title: title, Status: "idle", Space: space}
+func peer(machine, session, space, title string) assistantwire.A2ASessionPeer {
+	return assistantwire.A2ASessionPeer{MachineID: machine, SessionID: session, Title: title, Status: "idle", Space: space}
 }
 
 func TestFilterScopeOrderLimit(t *testing.T) {
-	peers := []Peer{
+	peers := []assistantwire.A2ASessionPeer{
 		peer("mac", "space-b", "qa-notes", "B"),
 		peer("mac", "main-1", "", "Main"),
 		peer("box", "peer-1", "", "Peer"),
@@ -61,7 +63,8 @@ func TestFilterScopeOrderLimit(t *testing.T) {
 	}
 
 	mainOnly, total, _ := Filter(peers, "qa-notes", ScopeMain, 0)
-	if total != 2 || mainOnly[0].SessionID != "main-1" || mainOnly[1].SessionID != "peer-1" {
+	// Deterministic order is machine id first: box/peer-1 before mac/main-1.
+	if total != 2 || mainOnly[0].SessionID != "peer-1" || mainOnly[1].SessionID != "main-1" {
 		t.Fatalf("main scope = %+v total %d", mainOnly, total)
 	}
 
@@ -70,7 +73,7 @@ func TestFilterScopeOrderLimit(t *testing.T) {
 		t.Fatalf("all limit = len %d total %d trunc %v", len(all), total, truncated)
 	}
 	// session_limit above the hard cap is clamped, not honored beyond MaxSessionLimit.
-	big := make([]Peer, MaxSessionLimit+50)
+	big := make([]assistantwire.A2ASessionPeer, MaxSessionLimit+50)
 	for i := range big {
 		big[i] = peer("m", "s", "", "t")
 	}
@@ -84,9 +87,9 @@ func TestFilterScopeOrderLimit(t *testing.T) {
 // default scope/limit and byte cap, serializes well under the budget that used to blow the
 // tool output (~85,000 characters).
 func TestDefaultResponseStaysUnderByteBudget(t *testing.T) {
-	peers := make([]Peer, 250)
+	peers := make([]assistantwire.A2ASessionPeer, 250)
 	for i := range peers {
-		peers[i] = Peer{
+		peers[i] = assistantwire.A2ASessionPeer{
 			MachineID: "machine-" + string(rune('a'+i%4)),
 			SessionID: "historical-session-id-" + strings.Repeat("x", 24) + "-" + strconv.Itoa(i),
 			Title:     "A very long historical conversation title with lots of context " + strings.Repeat("y", 120),
@@ -116,7 +119,7 @@ func TestDefaultResponseStaysUnderByteBudget(t *testing.T) {
 }
 
 func TestCapToBytesKeepsPrefixAndFits(t *testing.T) {
-	peers := make([]Peer, 100)
+	peers := make([]assistantwire.A2ASessionPeer, 100)
 	for i := range peers {
 		peers[i] = peer("m", "s-"+strconv.Itoa(i), "", strings.Repeat("t", 200))
 	}

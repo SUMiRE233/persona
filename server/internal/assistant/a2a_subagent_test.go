@@ -807,13 +807,17 @@ func TestInterruptConvergesWaitingA2ATask(t *testing.T) {
 	}
 	task.append(a2aEvent{ID: "m1", Kind: "message", Text: "do the work", State: a2aSubmitted, Delivery: a2aDelivered})
 	task.append(a2aEvent{ID: "auth1", Kind: "status", State: a2aAuth, Text: "waiting for an interaction in Persona", Delivery: a2aQueued})
-	if _, err := st.A2ACreate(ctx, task.A2ARow); err != nil {
-		t.Fatalf("A2ACreate: %v", err)
+	body, err := json.Marshal(task.a2aBody)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := s.a2aSave(ctx, st, task); err != nil {
-		t.Fatalf("a2aSave seed: %v", err)
+	task.Body = body
+	// Create through the store and decode the stored row so the seed carries the store's revision (CAS).
+	seeded, err := decodeA2A(st.A2ACreate(ctx, task.A2ARow))
+	if err != nil || seeded == nil {
+		t.Fatalf("A2ACreate/decode seed: %v %v", seeded, err)
 	}
-	s.recordA2ASubagent(task)
+	s.recordA2ASubagent(seeded)
 	h.setSessions(peer.Machine, proto.Session{SessionID: peer.Session, MachineID: peer.Machine,
 		Status: proto.StatusBlocked, Agent: "pi", SourceKind: "runtime",
 		Capabilities: &proto.SessionCapabilities{Send: true, Read: true}})

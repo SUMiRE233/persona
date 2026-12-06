@@ -41,18 +41,18 @@ func TestObserveExactInputAndFreshCompletion(t *testing.T) {
 		}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := Observe(tc.items, tc.id, proto.Session{Status: tc.status, UpdatedAt: tc.updated})
+			state, reply, _, ok := Observe(tc.items, tc.id, proto.Session{Status: tc.status, UpdatedAt: tc.updated})
 			if ok != tc.done {
-				t.Fatalf("ok = %v, want %v (result %+v)", ok, tc.done, got)
+				t.Fatalf("ok = %v, want %v (state %q)", ok, tc.done, state)
 			}
 			if !ok {
 				return
 			}
-			if got.State != tc.wantState {
-				t.Fatalf("state = %q, want %q", got.State, tc.wantState)
+			if state != tc.wantState {
+				t.Fatalf("state = %q, want %q", state, tc.wantState)
 			}
-			if tc.wantState == "completed" && got.Reply != "sample checked" {
-				t.Fatalf("reply = %q", got.Reply)
+			if tc.wantState == "completed" && reply != "sample checked" {
+				t.Fatalf("reply = %q", reply)
 			}
 		})
 	}

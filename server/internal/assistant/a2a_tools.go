@@ -142,7 +142,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		dispatchLimit := dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit())
 		if a.CatalogOnly {
 			// Catalog-only projection: no session list, just the healthy-filtered computer catalog and the cap.
-			return map[string]any{"sessions": []a2adirectory.Peer{}, "computers": s.a2aComputers(ctx, cfg, a.Machine),
+			return map[string]any{"sessions": []assistantwire.A2ASessionPeer{}, "computers": s.a2aComputers(ctx, cfg, a.Machine),
 				"dispatch_limit": dispatchLimit, "catalog_only": true, "scope": scope, "scope_effective": scope,
 				"session_total": total, "session_returned": 0, "session_truncated": truncated}, nil
 		}
@@ -442,8 +442,8 @@ func (s *Service) a2aInbox(ctx context.Context, st a2aStore, cfg assistantwire.A
 	return map[string]any{"tasks": out, "next": next}, nil
 }
 
-func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self a2aRef, machine string) []a2adirectory.Peer {
-	out := []a2adirectory.Peer{}
+func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self a2aRef, machine string) []assistantwire.A2ASessionPeer {
+	out := []assistantwire.A2ASessionPeer{}
 	machines := cfg.Machines
 	if machines == nil {
 		for _, d := range s.devices(ctx) {
@@ -457,7 +457,7 @@ func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, 
 		for _, sess := range s.a2aSessionsOn(ctx, mid) {
 			ref := a2aRef{mid, sess.SessionID}
 			if ref != self && a2aSendable(sess) && !s.a2aTargetHiddenByPrivacy(ctx, self, ref) && s.a2aAllowed(ctx, cfg, ref) {
-				out = append(out, a2adirectory.Peer{
+				out = append(out, assistantwire.A2ASessionPeer{
 					MachineID: ref.Machine, SessionID: ref.Session, Title: sess.Title, Agent: sess.Agent,
 					Status: sess.Status, Assistant: sess.Assistant, Space: runSpace(sess),
 				})

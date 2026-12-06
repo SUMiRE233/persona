@@ -167,9 +167,9 @@ func agentWaitInput(items []proto.Item, inputID string) (proto.Item, bool) {
 }
 
 func agentWaitObservation(items []proto.Item, inputID string, c proto.Session) (agentWaitResult, bool) {
-	observed, ok := agentwait.Observe(items, inputID, c)
+	state, reply, detail, ok := agentwait.Observe(items, inputID, c)
 	if !ok {
 		return agentWaitResult{}, false
 	}
-	return agentWaitResult{State: observed.State, Reply: observed.Reply, Detail: observed.Detail}, true
+	return agentWaitResult{State: state, Reply: reply, Detail: detail}, true
 }

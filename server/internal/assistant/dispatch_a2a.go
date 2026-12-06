@@ -60,7 +60,7 @@ type dispatchA2AStart struct {
 // admitDispatchA2A answers a retry by requestID with its task, or admits a new dispatch and records it: one within the
 // caller's limits, to a computer that is online, which dispatchStartRefusal did not refuse (refused, worked out before
 // the lock so that no launcher list is read under it).
-func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, requestID, prompt string, launch a2aLaunch, now time.Time, refused error, surface dispatchlimit.Surface) (*dispatchA2AStart, bool, error) {
+func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, requestID, prompt string, launch a2aLaunch, now time.Time, refused error, surface string) (*dispatchA2AStart, bool, error) {
 	s.dispatch.admit.Lock()
 	defer s.dispatch.admit.Unlock()
 	digest := sha256.Sum256([]byte(prompt))
@@ -92,7 +92,7 @@ func (s *Service) admitDispatchA2A(ctx context.Context, from a2aRef, target, req
 	return s.prepareDispatchA2A(ctx, from, target, requestID, prompt, launch)
 }
 
-func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now time.Time, surface dispatchlimit.Surface) error {
+func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now time.Time, surface string) error {
 	tasks, child, err := s.dispatchTasks(ctx, from)
 	if err != nil {
 		return err

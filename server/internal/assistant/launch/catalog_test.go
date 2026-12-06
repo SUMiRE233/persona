@@ -131,8 +131,8 @@ func TestProjectCatalogExcludesUnhealthyPairs(t *testing.T) {
 		WithOffers(launch.NewModelOfferList(nil), opt.None[launch.ModelID](), opt.None[launch.Effort]()).
 		Build())
 
-	buildFacts := func(unhealthy launch.UnhealthyPairList) launch.LaunchFacts {
-		mb := domaintest.Ok(t, launch.NewMachineFactBuilder(
+	buildFacts := func(unhealthyPairs []launch.UnhealthyPair) launch.LaunchFacts {
+		mb := launch.NewMachineFactBuilder(
 			mustMachine(t, "alpha"),
 			launch.MachineStatusOnline(),
 			launch.ReadinessKnown(),
@@ -140,9 +140,9 @@ func TestProjectCatalogExcludesUnhealthyPairs(t *testing.T) {
 			launch.NewRuntimeNameList([]launch.RuntimeName{mustRuntime(t, "claude")}),
 			launch.NewChannelNameList([]launch.ChannelName{mustChannel(t, "gw-large")}),
 			launch.NewChannelNameList(nil),
-		))
-		if len(unhealthy) > 0 {
-			mb = mb.WithUnhealthyPairs(unhealthy)
+		)
+		if len(unhealthyPairs) > 0 {
+			mb = mb.WithUnhealthyPairs(launch.NewUnhealthyPairList(unhealthyPairs))
 		}
 		m := domaintest.Ok(t, mb.Build())
 		return domaintest.Ok(t, launch.NewLaunchFactsBuilder().
@@ -161,10 +161,10 @@ func TestProjectCatalogExcludesUnhealthyPairs(t *testing.T) {
 		t.Fatalf("the healthy pair must be catalogued: %+v", healthy)
 	}
 
-	unhealthy := launch.NewUnhealthyPairList([]launch.UnhealthyPair{
+	pairUnhealthy := []launch.UnhealthyPair{
 		domaintest.Ok(t, launch.NewUnhealthyPair(opt.Some(mustRuntime(t, "claude")), mustChannel(t, "gw-large"))),
-	})
-	filtered := launchtest.ReadCatalog(launch.ProjectCatalog(buildFacts(unhealthy), opt.None[agentref.MachineID]()))
+	}
+	filtered := launchtest.ReadCatalog(launch.ProjectCatalog(buildFacts(pairUnhealthy), opt.None[agentref.MachineID]()))
 	if len(filtered) != 1 {
 		t.Fatalf("the online machine stays projected: %+v", filtered)
 	}
@@ -173,9 +173,9 @@ func TestProjectCatalogExcludesUnhealthyPairs(t *testing.T) {
 	}
 
 	// A channel-wide unhealthy mark (runtime None) removes the channel for every runtime.
-	channelWide := launch.NewUnhealthyPairList([]launch.UnhealthyPair{
+	channelWide := []launch.UnhealthyPair{
 		domaintest.Ok(t, launch.NewUnhealthyPair(opt.None[launch.RuntimeName](), mustChannel(t, "gw-large"))),
-	})
+	}
 	wide := launchtest.ReadCatalog(launch.ProjectCatalog(buildFacts(channelWide), opt.None[agentref.MachineID]()))
 	if len(wide[0].Runtimes) != 0 {
 		t.Fatalf("a channel-wide unhealthy mark must filter the channel: %+v", wide[0].Runtimes)

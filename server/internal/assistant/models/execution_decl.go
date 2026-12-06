@@ -390,6 +390,21 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 					}
 					d.channelNotLoggedIn[rec.Machine][rec.Channel] = true
 				}
+				// X6: a native START that the CLI refused with a sign-in / auth-refresh error is direct dispatch
+				// evidence even without an explicit sign-in check (the #24277 picker contract via SignedOut is left
+				// unchanged). Fold the recent start failure into unhealthy pairs so the catalog projection
+				// (ProjectCatalog) and pair selection (selectBestPair) skip it and a2a_send falls back to a healthy
+				// same-machine combination; the explicit-dead-combo refusal and alternatives use the same set.
+				if rec.ChannelKind == proto.ChannelNative && rec.Source == HealthSourceStart && rec.Channel != "" &&
+					!rec.SignedOut(now) && !rec.CheckedAt.IsZero() && now.Sub(rec.CheckedAt) < HealthSignedOutTrust {
+					rt, ch := d.unhealthyPairOf(rec)
+					if ch != "" {
+						if d.unhealthyPairs == nil {
+							d.unhealthyPairs = map[string][][2]string{}
+						}
+						d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, ch})
+					}
+				}
 				continue
 			}
 			if !rec.Failing() || rec.Machine == "" {

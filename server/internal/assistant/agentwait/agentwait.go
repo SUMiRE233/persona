@@ -24,13 +24,6 @@ const PollInterval = time.Second
 // returned, not reported as a timeout.
 const FinalReadBudget = time.Second
 
-// Observation is the settled outcome of correlating one input with a recent-exchanges page.
-type Observation struct {
-	State  string
-	Reply  string
-	Detail string
-}
-
 // FindInput returns the user item carrying the exact input correlator. A later plain user
 // text without the correlator makes attribution ambiguous and reports not found, so the
 // wait never substitutes a newer message for the input it sent.
@@ -52,10 +45,11 @@ func FindInput(items []proto.Item, inputID string) (proto.Item, bool) {
 // Observe finds this exact input, then a non-narration assistant text reply after it and an
 // idle/done session snapshot strictly newer than that reply. A cached idle snapshot alone is
 // not completion; a later independent input makes attribution ambiguous. Interrupted/offline
-// sessions yield a non-completed observation so the caller can report the stopped state.
-func Observe(items []proto.Item, inputID string, c proto.Session) (Observation, bool) {
+// sessions yield the interrupted state so the caller can report the stopped state. The return
+// values are the state ("completed"/"interrupted"), the clipped reply text and a detail string.
+func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply, detail string, ok bool) {
 	seen := false
-	var reply proto.Item
+	var replyItem proto.Item
 	for _, it := range items {
 		if !seen {
 			if it.Role == "user" && it.ClientMsgID == inputID {
@@ -64,20 +58,20 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (Observation, 
 			continue
 		}
 		if it.Role == "user" && it.Kind == proto.KindText && it.ClientMsgID != inputID {
-			return Observation{}, false
+			return "", "", "", false
 		}
 		if it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration && strings.TrimSpace(it.Text) != "" {
-			reply = it
+			replyItem = it
 		}
 	}
-	if !seen || reply.ID == "" || reply.TS.IsZero() || !c.UpdatedAt.After(reply.TS) {
-		return Observation{}, false
+	if !seen || replyItem.ID == "" || replyItem.TS.IsZero() || !c.UpdatedAt.After(replyItem.TS) {
+		return "", "", "", false
 	}
 	switch c.Status {
 	case proto.StatusIdle, proto.StatusDone:
-		return Observation{State: "completed", Reply: textfmt.Clip(reply.Text, 40000)}, true
+		return "completed", textfmt.Clip(replyItem.Text, 40000), "", true
 	case proto.StatusInterrupted, proto.StatusOffline:
-		return Observation{State: "interrupted", Detail: "The agent stopped; its latest text is not confirmed as a completed reply."}, true
+		return "interrupted", "", "The agent stopped; its latest text is not confirmed as a completed reply.", true
 	}
-	return Observation{}, false
+	return "", "", "", false
 }
