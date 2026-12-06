@@ -540,7 +540,8 @@ func (h *Manager) collabLarkText(ctx context.Context, out collabLarkOut) (string
 	if name == "" {
 		name = string(m.SenderID)
 	}
-	return "【" + name + "】" + body, true
+	// The speaker's mark the Feishu topic reads, the same in every language (#24839).
+	return "【" + name + "】" + body, true // i18n-ignore: the liaison's fixed speaker mark
 }
 
 func collabLarkBound(st collabLarkState, b collabLarkBinding) bool {
