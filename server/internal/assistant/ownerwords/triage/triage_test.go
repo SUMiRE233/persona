@@ -478,8 +478,13 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 	}
 	later := w.put(2*time.Minute, "agent-1", "Does it work now?", input)
 	chatLine := w.put(time.Minute, "chat-1", "And the signup page?", chat)
+	// Its reply as the index keeps it: the assistant's items before the owner's next message (its answer last), then
+	// that message (#24292). The answer is shown whole up to 800 characters, the owner's next message up to 300.
+	answer := "Signup works: " + strings.Repeat("checked ", 70)
+	next := "Then " + strings.Repeat("more ", 80)
 	w.st.Turns = map[string][2][]db.SearchItemRow{w.row(chatLine).ItemID: {
-		{{Role: "assistant", Body: "The login page is fixed."}}, {{Role: "assistant", Body: "I will check signup."}}}}
+		{{Role: "assistant", Body: "The login page is fixed."}},
+		{{Role: "assistant", Body: "I will check signup."}, {Role: "assistant", Body: answer}, {Role: "user", Body: next}}}}
 	if _, err := w.t.Now(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +507,8 @@ func TestTheModelReadsTheBatchAsData(t *testing.T) {
 		t.Errorf("the hint = %+v, want todo_login after one line", agentLine.SessionHint)
 	}
 	if convLine.Lane != "" || len(convLine.Before) != 1 || convLine.Before[0].Text != "The login page is fixed." ||
-		len(convLine.After) != 1 || convLine.After[0].Text != "I will check signup." {
+		len(convLine.After) != 3 || convLine.After[0].Text != "I will check signup." || convLine.After[1].Text != strings.TrimSpace(answer) ||
+		convLine.After[2].Role != "user" || len([]rune(convLine.After[2].Text)) > 301 {
 		t.Errorf("the conversation's line = %+v", convLine)
 	}
 	if len(in.Tasks) != 1 || in.Tasks[0].Project != "web" || len(in.Tasks[0].Latest) != 1 ||

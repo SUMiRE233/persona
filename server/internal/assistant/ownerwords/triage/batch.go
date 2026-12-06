@@ -28,11 +28,16 @@ const (
 	taskOffer        = 40
 	latestPerTask    = 3
 	correctionsShown = 10
+	// turnsBefore is how many turns before a line the model is shown; replyItems how many of the assistant's last items
+	// of its reply, before the owner's next message (db.SearchTurnReply).
+	turnsBefore = 1
+	replyItems  = 2
 	// hintSince is how far back a session's lines count for its hint.
 	hintSince = 24 * time.Hour
 	// How much of each text the model is shown, in characters.
 	textMax    = 1500
 	turnMax    = 300
+	replyMax   = 800 // an item of the assistant's reply: its answer, which a line is judged done by (#24292)
 	notesMax   = 300
 	latestMax  = 200
 	exampleMax = 300
@@ -209,7 +214,7 @@ func (b *batch) line(ctx context.Context, g ground, r db.OwnerUtteranceRow, hint
 		if err != nil {
 			g.logf("assistant: owner words triage: turns around a line on %s: %v", r.MachineID, err)
 		}
-		line.Before, line.After = turns(before), turns(after)
+		line.Before, line.After = turns(before, false), turns(after, true)
 	}
 	if r.Channel == db.UtteranceChannelTerminal || rule == ruleOwnerInput {
 		key := r.MachineID + "\x00" + r.SessionID
@@ -231,11 +236,16 @@ func (b *batch) line(ctx context.Context, g ground, r db.OwnerUtteranceRow, hint
 	return line
 }
 
-// turns are the turns around a line as the model is shown them, each cut short.
-func turns(rows []db.SearchItemRow) []prompts.OwnerWordsTriageTurn {
+// turns are the turns around a line as the model is shown them, each cut short: an assistant's reply after it less so,
+// since it says whether the line was done then and there (#24292).
+func turns(rows []db.SearchItemRow, reply bool) []prompts.OwnerWordsTriageTurn {
 	var out []prompts.OwnerWordsTriageTurn
 	for _, t := range rows {
-		out = append(out, prompts.OwnerWordsTriageTurn{Role: t.Role, Text: textfmt.Clip(textfmt.OneLine(t.Body), turnMax)})
+		limit := turnMax
+		if reply && t.Role == "assistant" {
+			limit = replyMax
+		}
+		out = append(out, prompts.OwnerWordsTriageTurn{Role: t.Role, Text: textfmt.Clip(textfmt.OneLine(t.Body), limit)})
 	}
 	return out
 }
@@ -568,7 +578,7 @@ func (g liveGround) corrections(ctx context.Context) ([]db.OwnerUtteranceRow, er
 func (g liveGround) around(ctx context.Context, machine, session, item string) ([]db.SearchItemRow, []db.SearchItemRow, error) {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	return g.st.SearchTurnsAround(ctx, machine, session, item, 1, 1)
+	return g.st.SearchTurnReply(ctx, machine, session, item, turnsBefore, replyItems)
 }
 
 func (g liveGround) taskExists(ctx context.Context, id string) (bool, error) {

@@ -234,10 +234,11 @@ func (s *Store) TriageOpenedTaskIDs(context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(s.Opened())), nil
 }
 
-// SearchTurnsAround are Turns[item]: the turns before and after it.
-func (s *Store) SearchTurnsAround(_ context.Context, _, _, item string, before, after int) ([]db.SearchItemRow, []db.SearchItemRow, error) {
+// SearchTurnReply are Turns[item]: the turns before it, and its reply (the assistant's items, then the owner's next
+// message) as the test gives it.
+func (s *Store) SearchTurnReply(_ context.Context, _, _, item string, before, _ int) ([]db.SearchItemRow, []db.SearchItemRow, error) {
 	t := s.Turns[item]
-	return t[0][max(0, len(t[0])-before):], t[1][:min(len(t[1]), after)], nil
+	return t[0][max(0, len(t[0])-before):], t[1], nil
 }
 
 // PruneTaskWords deletes the links and opened rows of tasks not in Tasks.
