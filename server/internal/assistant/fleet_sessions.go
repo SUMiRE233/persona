@@ -1,12 +1,10 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"math"
 	"slices"
 	"sort"
@@ -23,7 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -426,47 +423,16 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	}
 	f.shown[machine] = awaitingReply(s.withoutHubDeleted(machine, list))
 	f.shownMu.Unlock()
-	msg := s.toldList(machine, list, &f.spaces)
-	// json.Marshal's bytes, encoded into the one buffer and compared with the list told last by length and SHA-256: a
-	// list that is the same (most of them) is not told again, and none of them is kept (#3197: 3.6 MB at 20 computers
-	// of 200 sessions, when each computer's last bytes were).
-	f.enc.Reset()
-	var b []byte // nil when the list does not encode, as json.Marshal gives
-	var told sentList
-	last := f.sent[machine]
-	if jsonv2.MarshalWrite(&f.enc, msg, json.DefaultOptionsV1()) == nil {
-		told.listDigest = digestList(f.enc.Bytes())
-		if told.listDigest == last.listDigest {
-			return list
-		}
-		b = f.enc.Bytes()
-	} else if last.n == 0 {
+	event, payload := f.sent.Prepare(s.toldList(machine, list, &f.spaces), hello.SessionsPatch)
+	if event == "" {
 		return list
 	}
-	event := assistantwire.EventFleetSessions
-	if hello.SessionsPatch && b != nil {
-		var patch []byte
-		told.patch, patch = patchFleetSessions(msg, b, last.patch)
-		if patch != nil {
-			event, b = assistantwire.EventFleetSessionsPatch, patch
-		}
-	}
-	if event == assistantwire.EventFleetSessions {
-		b = bytes.Clone(b) // enc is the next list's: what is told is never written again
-	}
-	if f.sent == nil {
-		f.sent = map[string]sentList{}
-	}
-	f.sent[machine] = told
-	// As json.Marshal wrote them (rpc.Marshaled): the bus puts them into its line as they are. As json.RawMessage its
-	// encoder checked and copied the whole list twice more to write the same line. Nil (the list does not encode) is
-	// told as null either way.
 	if s.directionTreeMachine(machine) && !s.todoRunsOn(machine) {
 		s.directionTreeSoon()
 	}
 	s.todoRunsChanged(machine) // a card, a seen turn: a to-do's view may file it elsewhere (todo_view_push.go)
-	if err := s.hub.Tell(event, rpc.Marshaled(b)); err != nil && hello.SessionsPatch {
-		delete(f.sent, machine) // the next change may only be sent against a list known to have been written
+	if err := s.hub.Tell(event, payload); err != nil && hello.SessionsPatch {
+		f.sent.Forget(machine) // the next change may only be sent against a list known to have been written
 	}
 	s.liveChanged(false)
 	return list

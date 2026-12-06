@@ -564,7 +564,7 @@ func (s *Service) fleetUpReset(ctx context.Context, resetSent bool) {
 	defer s.boardFleetUp() // the pending cards are read: the board may have changed while the assistant was away
 	s.fleet.sentMu.Lock()
 	if resetSent {
-		s.fleet.sent = nil
+		s.fleet.sent.Reset()
 	}
 	s.fleet.archived = nil
 	s.fleet.sentMu.Unlock()
@@ -589,7 +589,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		if json.Unmarshal(params, &p) == nil && p.MachineID != "" {
 			machine := string(p.MachineID)
 			s.fleet.sentMu.Lock()
-			delete(s.fleet.sent, machine)
+			s.fleet.sent.Forget(machine)
 			s.fleet.sentMu.Unlock()
 			s.publishSessions(machine)
 		}

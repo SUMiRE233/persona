@@ -450,7 +450,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 			// The client publishes its new peer only after onHello returns. A publisher can beat FleetUp to
 			// that peer, so forget the previous connection's lists here, under the publishers' lock.
 			svc.fleet.sentMu.Lock()
-			svc.fleet.sent = nil
+			svc.fleet.sent.Reset()
 			svc.fleet.sentMu.Unlock()
 		}
 	}

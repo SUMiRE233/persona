@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/sessionspatch"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -113,10 +113,9 @@ type fleetBook struct {
 
 	// sent: what is kept of each machine's last session list told the hub (fleet.sessions or fleet.sessions_patch):
 	// digests and, for patches, its session ids in order. sentMu covers decoration through delivery (publishList), so
-	// the lists reach the hub in order. enc is the one buffer reused for every list.
+	// the lists reach the hub in order.
 	sentMu sync.Mutex
-	sent   map[string]sentList
-	enc    bytes.Buffer
+	sent   sessionspatch.History
 	// archived is what was told of each machine's archived rows (fleet.archived, tellArchived), under sentMu.
 	archived map[string]archivedSent
 	// views and archViews: the arrays the views of each list and of its archived rows told apart are decided in

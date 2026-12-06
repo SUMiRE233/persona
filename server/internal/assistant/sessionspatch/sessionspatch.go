@@ -1,16 +1,74 @@
-package assistant
+// Package sessionspatch prepares fleet.sessions snapshots and patches for the manager's hub connection.
+//
+//persona:layer library
+package sessionspatch
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"slices"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+// History keeps each machine's last list as seen by the hub, with one encoding buffer shared by all machines.
+// Its zero value is ready to use. The caller serializes access through delivery.
+type History struct {
+	sent map[string]sentList
+	enc  bytes.Buffer
+}
+
+// Reset forgets all the lists on a new connection and retains the encoding buffer.
+func (h *History) Reset() { h.sent = nil }
+
+// Forget drops one machine's list so the next publication starts with a whole list.
+func (h *History) Forget(machine string) { delete(h.sent, machine) }
+
+// Prepare records the next list to send and returns its event and payload. An empty event means there is nothing to
+// send. On a failed write to a patch-capable hub, the caller must forget the machine's list.
+func (h *History) Prepare(msg assistantwire.FleetSessions, patches bool) (string, rpc.Marshaled) {
+	// Compare json.Marshal's bytes by length and SHA-256 so unchanged lists need neither a send nor a retained copy
+	// (#3197: 3.6 MB at 20 computers of 200 sessions, when each computer's last bytes were kept).
+	h.enc.Reset()
+	var b []byte // nil when the list does not encode, as json.Marshal gives
+	var told sentList
+	machine := string(msg.MachineID)
+	last := h.sent[machine]
+	if jsonv2.MarshalWrite(&h.enc, msg, json.DefaultOptionsV1()) == nil {
+		told.listDigest = digestList(h.enc.Bytes())
+		if told.listDigest == last.listDigest {
+			return "", nil
+		}
+		b = h.enc.Bytes()
+	} else if last.n == 0 {
+		return "", nil
+	}
+	event := assistantwire.EventFleetSessions
+	if patches && b != nil {
+		var patch []byte
+		told.patch, patch = patchFleetSessions(msg, b, last.patch)
+		if patch != nil {
+			event, b = assistantwire.EventFleetSessionsPatch, patch
+		}
+	}
+	if event == assistantwire.EventFleetSessions {
+		b = bytes.Clone(b) // enc is the next list's: what is told is never written again
+	}
+	if h.sent == nil {
+		h.sent = map[string]sentList{}
+	}
+	h.sent[machine] = told
+	// As json.Marshal wrote them (rpc.Marshaled): the bus puts them into its line as they are. As json.RawMessage its
+	// encoder checked and copied the whole list twice more to write the same line. A nil payload is told as null.
+	return event, rpc.Marshaled(b)
+}
 
 type listDigest struct {
 	n   int
