@@ -249,9 +249,12 @@ func TestST4MeasuredImpact(t *testing.T) {
 				s2Advertised: s2Advertised, stable: stable,
 			}
 			rows = append(rows, row)
+			// Tokens use the design's compact-JSON estimate (~3.5 bytes/token); integer for the %d log verb.
+			offTokens := int(float64(row.offBytes) / 3.5)
+			onTokens := int(float64(row.onBytes) / 3.5)
 			t.Logf("ST4IMPACT scene=%s config=%s off_tools=%d off_bytes=%d off_tokens~%d on_tools=%d on_bytes=%d on_tokens~%d reduction_pct=%.2f s2_advertised=%d stable=%t",
-				scene.Name(), config, row.offTools, row.offBytes, row.offBytes/3.5,
-				row.onTools, row.onBytes, row.onBytes/3.5, row.reductionPct, row.s2Advertised, row.stable)
+				scene.Name(), config, row.offTools, row.offBytes, offTokens,
+				row.onTools, row.onBytes, onTokens, row.reductionPct, row.s2Advertised, row.stable)
 			if row.reductionPct < 70 {
 				t.Errorf("%s/%s reduction %.2f%% below the 70%% target (off=%d on=%d)", scene.Name(), config, row.reductionPct, offBytes, onBytes)
 			}
