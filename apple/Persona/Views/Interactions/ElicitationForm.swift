@@ -29,6 +29,14 @@ struct ElicitationForm: View {
     private var schema: JSONValue? { request?.requestedSchema }
     private var isLink: Bool { request?.isURL == true }
     private var canFill: Bool { request?.isForm == true && Elicitation.supported(schema) }
+
+    /// A form this app can neither fill nor open: Hand Back to Computer takes Submit's place, and the card draws no
+    /// other (`InteractionPanel`, #24224).
+    static func handsBackInPlace(_ ix: Interaction) -> Bool {
+        guard ix.kind == .elicitation else { return false }
+        let r = ix.elicitation
+        return !(r?.isURL == true || (r?.isForm == true && Elicitation.supported(r?.requestedSchema)))
+    }
     private var fields: [Elicitation.Field] { Elicitation.fields(schema, order: request?.fieldOrder) }
     private var ready: Bool { Elicitation.resolution(interaction, .accept, values: values, opened: opened) != nil }
 
@@ -221,7 +229,7 @@ struct ElicitationForm: View {
                     .themedButton(prominent: true)
                     .disabled(!ready)
                     .accessibilityIdentifier(isLink ? "elicitation.continue" : "elicitation.submit")
-                } else if interaction.noHandBack != true {
+                } else if CardActions.agentCard(interaction, localOnly: false).handBack != nil {
                     Button { handBack() } label: {
                         Text("Hand Back to Computer").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
                     }
