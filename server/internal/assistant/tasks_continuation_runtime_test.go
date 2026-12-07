@@ -134,8 +134,11 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 			// 1. A failed runtime close stays fail-closed: no release, no replacement start.
 			// The OLD native agy session is the close/release target under test; the replacement runs on Claude
 			// Code (a strong-readonly runtime) because G19 refuses a read-only agy replacement at resolution.
-			res, err := e.s.toolTaskPlan(context.Background(), "m1", continuesArgsWithLauncher("todo_agy", "claude"))
-			if err != nil || !strings.Contains(res, "Antigravity runtime is disconnected") {
+			// runContinues confirms the card Start that the threadEnv default (mainPlansWait) produces and returns
+			// the continuation's task error, which carries the injected session.close failure.
+			res, err := runContinues(t, e, "todo_agy", "claude")
+			if !strings.Contains(res, "Antigravity runtime is disconnected") &&
+				(err == nil || !strings.Contains(err.Error(), "Antigravity runtime is disconnected")) {
 				t.Fatalf("failed runtime close: result=%q err=%v", res, err)
 			}
 			if len(e.f.started()) != 0 || !todoNow(e.s, "todo_agy").Agents[0].active() {
@@ -144,7 +147,7 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 
 			// 2. Once runtime close succeeds, the old native AGY link is released and replacement starts on the same to-do.
 			failClose.Store(false)
-			res, err = e.s.toolTaskPlan(context.Background(), "m1", continuesArgsWithLauncher("todo_agy", "claude"))
+			res, err = runContinues(t, e, "todo_agy", "claude")
 			if err != nil || strings.Contains(res, "dispatch failed") {
 				t.Fatalf("continuation failed after runtime close succeeded: result=%q err=%v", res, err)
 			}

@@ -38,7 +38,16 @@ func TestPlannedAgyTaskAllowsAll(t *testing.T) {
 				setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "auto" })
 				task := PlanTask{Title: "Fix login", Prompt: "Fix the login flow and add tests.", Machine: "box", Cwd: "/code/app", Launcher: "agy", Permission: tc.permission}
 				if _, err := s.toolTaskPlan(context.Background(), "agy-chat", readonlyTaskArgs(t, task)); err != nil {
-					t.Fatal(err)
+					if !tc.wantRefused {
+						t.Fatal(err)
+					}
+					// An explicit permission:"plan" is a read-only intent; the shared plan resolution refuses agy
+					// at planning time (before the plan card/start), so there is no plan or start to inspect.
+					var re *rpc.Error
+					if !errors.As(err, &re) || re.Code != "readonly_unsupported" {
+						t.Fatalf("named plan agy plan = %v, want readonly_unsupported", err)
+					}
+					return
 				}
 				synctest.Wait()
 				p := readonlyFeedPlan(t, s, "agy-chat")
