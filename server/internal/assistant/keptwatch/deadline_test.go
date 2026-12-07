@@ -95,7 +95,7 @@ func TestBackwardCompatOmittedWakeBy(t *testing.T) {
 	cases := []struct {
 		name string
 		wake *bool
-		want wakeMode
+		want string
 	}{
 		{"wake omitted defaults immediate", nil, WakeImmediate},
 		{"wake true immediate", boolPtr(true), WakeImmediate},

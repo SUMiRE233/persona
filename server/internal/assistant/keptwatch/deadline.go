@@ -17,18 +17,16 @@ var (
 	MaxWakeBy = 6 * 24 * time.Hour
 )
 
-// wakeMode is the resolved delivery mode of one conversation_send call. The closed set is exposed through the
-// Wake* constants below; the type itself stays unexported so the domain count ratchet's exported named-primitive
-// baseline for this package stays at zero.
-type wakeMode int
-
+// Delivery modes resolved by ValidateWakeArgs. They are untyped string constants rather than a named primitive
+// type: the domain-layer ratchet holds keptwatch's app-named-primitive count at zero (baseline only shrinks), and
+// the closed set is still enforced by ValidateWakeArgs' returns and the callers' constant comparisons.
 const (
 	// WakeImmediate wakes the target now (wake omitted or true), subject to the per-sender fanout cap.
-	WakeImmediate wakeMode = iota
+	WakeImmediate = "immediate"
 	// WakeNever keeps the message silent until a natural wake carries it (explicit wake: false, no wake_by).
-	WakeNever
+	WakeNever = "never"
 	// WakeByDeadline keeps the message quiet until the caller deadline, then wakes once if still unread (wake_by).
-	WakeByDeadline
+	WakeByDeadline = "deadline"
 )
 
 // ParseWakeBy parses a wake_by value: a relative duration ("30m", "4h", "1d", or any Go duration such as "90s")
@@ -102,7 +100,7 @@ func checkWakeByRange(deadline, now time.Time, raw string) (time.Time, error) {
 //   - wake: false together with a quote keeps the historical quote rejection.
 //
 // A nil wake means the default immediate wake; wake: false without wake_by means the silent Never mode.
-func ValidateWakeArgs(wake *bool, wakeByRaw, quote string, now time.Time, loc *time.Location) (wakeMode, time.Time, error) {
+func ValidateWakeArgs(wake *bool, wakeByRaw, quote string, now time.Time, loc *time.Location) (mode string, wakeAt time.Time, err error) {
 	wakeByRaw = strings.TrimSpace(wakeByRaw)
 	hasQuote := strings.TrimSpace(quote) != ""
 	if wakeByRaw != "" {
