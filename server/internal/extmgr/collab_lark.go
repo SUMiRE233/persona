@@ -51,12 +51,37 @@ type collabLarkState struct {
 	Bindings        []collabLarkBinding `json:"bindings,omitempty"`
 }
 
-// collabLarkBinding ties one Feishu topic to one collab group.
+// collabLarkBinding ties Feishu to one collab group. In a topic group chat (Mode collabLarkTopic, or "" as first
+// saved) it is one topic: replies go under its first message, in its thread. In an ordinary group chat
+// (collabLarkChat) it is the chat itself: its current table is the one RootID opened, every reply quotes that
+// message in the chat's main stream, and a new "/roundtable" moves RootID on.
 type collabLarkBinding struct {
 	ChatID    string             `json:"chat_id"`
-	RootID    string             `json:"root_id"` // the topic's first message: replies go under it, in its thread
+	RootID    string             `json:"root_id"`
+	Mode      string             `json:"mode,omitempty"`
 	GroupID   collabwire.GroupID `json:"group_id"`
 	CreatedAt time.Time          `json:"created_at"`
+}
+
+// The two kinds of group chat the liaison tells apart.
+const (
+	collabLarkTopic = "topic"
+	collabLarkChat  = "chat"
+)
+
+// inThread says the binding's replies go in its root's thread (a topic group chat).
+func (b collabLarkBinding) inThread() bool { return b.Mode != collabLarkChat }
+
+// How long a chat's kind is trusted once read, and once it could not be read.
+const (
+	collabLarkKindTTL     = time.Hour
+	collabLarkKindMissTTL = 5 * time.Minute
+)
+
+type collabLarkKind struct {
+	mode string
+	at   time.Time
+	ttl  time.Duration
 }
 
 // collabLarkView is the setting as the apps read and write it.
@@ -82,6 +107,44 @@ type collabLark struct {
 	once  sync.Once
 	queue chan collabLarkOut
 	busy  int // queued and not yet relayed (collabLarkIdle)
+
+	// kinds caches each chat's kind (collabLarkChatMode).
+	kinds map[string]collabLarkKind
+}
+
+// collabLarkChatMode is the chat's kind: a topic group chat (chat_mode "topic" or group_message_type "thread") or an
+// ordinary one. It is read from Feishu once an hour per chat; a chat whose kind cannot be read counts as ordinary,
+// and is asked again after a few minutes.
+func (h *Manager) collabLarkChatMode(ctx context.Context, api botport.Client, chatID string) string {
+	l := &h.collabLark
+	now := time.Now()
+	l.mu.Lock()
+	if k, ok := l.kinds[chatID]; ok && now.Sub(k.at) < k.ttl {
+		l.mu.Unlock()
+		return k.mode
+	}
+	l.mu.Unlock()
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	k := collabLarkKind{mode: collabLarkChat, at: now, ttl: collabLarkKindTTL}
+	chatMode, msgType, err := api.ChatKind(cctx, chatID)
+	switch {
+	case err != nil:
+		h.logf("collab: the kind of Feishu chat %s: %v; taken as an ordinary group chat", chatID, err)
+		k.ttl = collabLarkKindMissTTL
+	case strings.EqualFold(chatMode, "topic") || strings.EqualFold(msgType, "thread"):
+		k.mode = collabLarkTopic
+	}
+	l.mu.Lock()
+	if l.kinds == nil {
+		l.kinds = map[string]collabLarkKind{}
+	}
+	if len(l.kinds) > collabLarkMaxBindings {
+		clear(l.kinds)
+	}
+	l.kinds[chatID] = k
+	l.mu.Unlock()
+	return k.mode
 }
 
 type collabLarkOut struct {
@@ -365,24 +428,38 @@ func collabLarkNames(list []collabwire.GroupMember, lang i18n.Lang) string {
 	return strings.Join(names, i18n.T(lang, "hub-collab.lark_separator"))
 }
 
-// collabLarkBindingFor is the binding of the topic (chatID, rootID), if there is one.
-func (h *Manager) collabLarkBindingFor(chatID, rootID string) (collabLarkBinding, bool) {
+// collabLarkBindingFor is the binding of a topic (chatID, rootID) of a topic group chat, or of an ordinary group
+// chat (mode collabLarkChat; rootID is not looked at).
+func (h *Manager) collabLarkBindingFor(chatID, rootID, mode string) (collabLarkBinding, bool) {
 	l := &h.collabLark
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, b := range l.state.Bindings {
-		if b.ChatID == chatID && b.RootID == rootID {
+		if b.ChatID != chatID || (b.Mode == collabLarkChat) != (mode == collabLarkChat) {
+			continue
+		}
+		if mode == collabLarkChat || b.RootID == rootID {
 			return b, true
 		}
 	}
 	return collabLarkBinding{}, false
 }
 
+// collabLarkHasChat says some binding is in chatID: only then is the owner's @ there more than a new table's command.
+func (h *Manager) collabLarkHasChat(chatID string) bool {
+	l := &h.collabLark
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(l.state.Bindings, func(b collabLarkBinding) bool { return b.ChatID == chatID })
+}
+
 // botCollabRoundtable takes the owner's @ of the bot in a group chat (the caller checked the sender and the
-// blocklist): "/roundtable <topic> [members: …]" anywhere, and in a topic bound to a group, stop, summary, ask, or
-// any other words as a takeover. false: none of these, or the liaison is off, and the message goes on as before.
-// Someone else's message never gets here (botGroupMessage hands it to the guest policy): in a bound topic it is data
-// at most, never a command.
+// blocklist): "/roundtable <topic> [members: …]" anywhere, and where a table is bound (a topic of a topic group chat,
+// or an ordinary group chat's current table) stop, summary and ask, and any other words as a takeover. In an ordinary
+// group chat a takeover needs a round in flight, so the owner's other @s of the bot there go on as before; another
+// slash command (/ai, /read, /topics) always does. false: none of these, or the liaison is off, and the message goes
+// on as before. Someone else's message never gets here (botGroupMessage hands it to the guest policy): where a table
+// is bound it is data at most, never a command.
 func (h *Manager) botCollabRoundtable(api botport.Client, set FeishuBotSettings, ev botcard.MessageEvent) bool {
 	msg := ev.Message
 	if msg.MessageType != "text" && msg.MessageType != "post" || msg.MessageID == "" || msg.ChatID == "" || len(msg.Mentions) == 0 {
@@ -406,39 +483,58 @@ func (h *Manager) botCollabRoundtable(api botport.Client, set FeishuBotSettings,
 	if !ok {
 		return false
 	}
-	root := msg.RootID
-	if root == "" {
-		root = msg.MessageID
-	}
 	topic, names, isCommand := collabLarkCommand(words)
-	binding, bound := h.collabLarkBindingFor(msg.ChatID, root)
+	kind, _, _ := collabLarkInterjection(words)
+	if !isCommand && (kind == collabLarkTakeover && strings.HasPrefix(words, "/") || !h.collabLarkHasChat(msg.ChatID)) {
+		return false // another command of the hub's, or a chat with no table: not the liaison's
+	}
+	mode := h.collabLarkChatMode(ctx, api, msg.ChatID)
+	root := msg.RootID
+	if root == "" || mode == collabLarkChat {
+		root = msg.MessageID // an ordinary group chat's table is anchored at the message that opened it
+	}
+	binding, bound := h.collabLarkBindingFor(msg.ChatID, root, mode)
 	if !isCommand && !bound {
 		return false
 	}
+	// A takeover in an ordinary group chat is only one while a round is in flight: until it is known, nothing is said.
+	quiet := !isCommand && mode == collabLarkChat && kind == collabLarkTakeover
 	lang := h.userLang()
-	note := func(text string) { h.botNoteIn(ctx, api, msg.ChatID, msg.MessageID, text, true) }
+	note := func(text string) { h.botNoteIn(ctx, api, msg.ChatID, msg.MessageID, text, mode == collabLarkTopic) }
 	if on, err := h.collabOn(ctx); err != nil || !on {
+		if quiet {
+			return false
+		}
 		note(i18n.T(lang, "hub-collab.off"))
 		return true
 	}
 	eng, _, _, err := h.collabEngine(ctx)
 	if err != nil {
 		h.logf("collab: starting: %v", err)
+		if quiet {
+			return false
+		}
 		note(i18n.T(lang, "hub-collab.unavailable"))
 		return true
 	}
 	if isCommand {
-		h.collabLarkOpen(ctx, eng, st, set, msg.ChatID, root, topic, names, lang, note)
+		h.collabLarkOpen(ctx, eng, st, set, api, msg.ChatID, root, mode, topic, names, lang, note)
 		return true
+	}
+	if quiet {
+		if g, err := eng.GetGroup(ctx, binding.GroupID); err != nil || g.ActiveRunID == "" {
+			return false
+		}
 	}
 	h.collabLarkInterject(ctx, eng, binding, msg.MessageID, words, lang, note)
 	return true
 }
 
-// collabLarkOpen opens a roundtable on topic in the group bound to the topic (chatID, root), with the named members
-// of the template (names nil: all of them) and its chair.
-func (h *Manager) collabLarkOpen(ctx context.Context, eng *collab.Engine, st collabLarkState, set FeishuBotSettings, chatID, root, topic string,
-	names []string, lang i18n.Lang, note func(string)) {
+// collabLarkOpen opens a roundtable on topic, with the named members of the template (names nil: all of them) and its
+// chair: in the group bound to the topic (chatID, root) of a topic group chat, or in the one of an ordinary group chat,
+// whose table in flight is ended first (with a closing line under the message that opened it).
+func (h *Manager) collabLarkOpen(ctx context.Context, eng *collab.Engine, st collabLarkState, set FeishuBotSettings, api botport.Client,
+	chatID, root, mode, topic string, names []string, lang i18n.Lang, note func(string)) {
 	seats, err := collabLarkSeats(ctx, eng, st.TemplateGroupID)
 	if err != nil {
 		note(i18n.T(lang, "hub-collab.lark_template"))
@@ -468,7 +564,10 @@ func (h *Manager) collabLarkOpen(ctx context.Context, eng *collab.Engine, st col
 			return
 		}
 	}
-	binding, made, err := h.collabLarkBind(ctx, eng, st.TemplateGroupID, chatID, root, topic)
+	if mode == collabLarkChat {
+		h.collabLarkClosePrevious(ctx, eng, api, chatID, lang)
+	}
+	binding, made, err := h.collabLarkBind(ctx, eng, st.TemplateGroupID, chatID, root, mode, topic)
 	if err != nil {
 		if errors.Is(err, errCollabLarkTemplate) {
 			note(i18n.T(lang, "hub-collab.lark_template"))
@@ -499,7 +598,7 @@ func (h *Manager) collabLarkOpen(ctx context.Context, eng *collab.Engine, st col
 		}
 	}
 	h.audit(context.Background(), channel.Feishu, auditBotCollabRoundtable, botChatActor(set.Owner.OpenID),
-		map[string]any{"chat_id": chatID, "group_id": string(binding.GroupID), "new_group": made, "members": len(order)})
+		map[string]any{"chat_id": chatID, "group_id": string(binding.GroupID), "new_group": made, "members": len(order), "mode": binding.Mode})
 	run, err := eng.StartRoundtable(ctx, collabwire.StartRoundtableRequest{GroupID: binding.GroupID, Topic: topic,
 		AutoConfirm: true, InitiatedByID: collabOwnerID,
 		Policy: collabwire.RunPolicy{Mode: collabwire.RunPolicyModeRoundtable, ParticipantOrder: order}})
@@ -519,7 +618,30 @@ func (h *Manager) collabLarkOpen(ctx context.Context, eng *collab.Engine, st col
 			seated = append(seated, m)
 		}
 	}
-	note(i18n.T(lang, "hub-collab.lark_opened", i18n.Args{"topic": run.Topic, "members": collabLarkNames(seated, lang)}))
+	key := "hub-collab.lark_opened"
+	if mode == collabLarkChat {
+		key = "hub-collab.lark_opened_chat"
+	}
+	note(i18n.T(lang, key, i18n.Args{"topic": run.Topic, "members": collabLarkNames(seated, lang)}))
+}
+
+// collabLarkClosePrevious ends an ordinary group chat's table in flight before the next one opens, and says so under
+// the message that opened it: one table at a time per chat.
+func (h *Manager) collabLarkClosePrevious(ctx context.Context, eng *collab.Engine, api botport.Client, chatID string, lang i18n.Lang) {
+	prev, ok := h.collabLarkBindingFor(chatID, "", collabLarkChat)
+	if !ok {
+		return
+	}
+	g, err := eng.GetGroup(ctx, prev.GroupID)
+	if err != nil || g.ActiveRunID == "" {
+		return
+	}
+	run, _ := eng.GetRun(ctx, g.ActiveRunID)
+	if _, _, err := eng.EndRun(ctx, prev.GroupID, g.ActiveRunID, collabOwnerID, i18n.T(lang, "hub-collab.lark_from_feishu")); err != nil {
+		h.logf("collab: ending the table in flight in %s: %v", chatID, err)
+		return
+	}
+	h.botNoteIn(ctx, api, chatID, prev.RootID, i18n.T(lang, "hub-collab.lark_closed_previous", i18n.Args{"topic": run.Topic}), false)
 }
 
 // collabLarkInterject acts on the owner's words in a bound topic (#24839): stop, summary, ask, or a takeover.
@@ -582,7 +704,7 @@ func (h *Manager) collabLarkInterject(ctx context.Context, eng *collab.Engine, b
 			}
 			nctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			h.botNoteIn(nctx, api, binding.ChatID, messageID, i18n.T(lang, "hub-collab.lark_summary_failed"), true)
+			h.botNoteIn(nctx, api, binding.ChatID, messageID, i18n.T(lang, "hub-collab.lark_summary_failed"), binding.inThread())
 		})
 	case collabLarkAsk:
 		members, err := eng.ListMembers(ctx, group)
@@ -635,9 +757,11 @@ func (h *Manager) collabLarkInterject(ctx context.Context, eng *collab.Engine, b
 	}
 }
 
-// collabLarkBind is the group bound to the topic (chatID, rootID), made from the template when there is none yet or
-// the one it had is gone. made says it was made now.
-func (h *Manager) collabLarkBind(ctx context.Context, eng *collab.Engine, template collabwire.GroupID, chatID, rootID, topic string) (collabLarkBinding, bool, error) {
+// collabLarkBind is the group bound to the topic (chatID, rootID) of a topic group chat, or to the ordinary group
+// chat chatID (mode collabLarkChat), made from the template when there is none yet or the one it had is gone. made
+// says it was made now. An ordinary group chat keeps its one group from table to table (its Messages conversation is
+// the chat's whole history); its binding's RootID moves on to rootID, the message that opened the new table.
+func (h *Manager) collabLarkBind(ctx context.Context, eng *collab.Engine, template collabwire.GroupID, chatID, rootID, mode, topic string) (collabLarkBinding, bool, error) {
 	l := &h.collabLark
 	l.bindMu.Lock()
 	defer l.bindMu.Unlock()
@@ -645,16 +769,34 @@ func (h *Manager) collabLarkBind(ctx context.Context, eng *collab.Engine, templa
 	current := slices.Clone(l.state.Bindings)
 	l.mu.Unlock()
 	var keep []collabLarkBinding
+	if mode != collabLarkChat {
+		mode = collabLarkTopic
+	}
+	var found []collabLarkBinding
 	for _, b := range current {
-		if b.ChatID == chatID && b.RootID == rootID {
-			if _, err := eng.GetGroup(ctx, b.GroupID); err == nil {
-				return b, false, nil
-			} else if !errors.Is(err, collab.ErrNotFound) {
+		if b.ChatID == chatID && (b.Mode == collabLarkChat) == (mode == collabLarkChat) && (mode == collabLarkChat || b.RootID == rootID) {
+			found = append(found, b)
+		} else {
+			keep = append(keep, b)
+		}
+	}
+	for _, b := range found {
+		if _, err := eng.GetGroup(ctx, b.GroupID); err != nil {
+			if !errors.Is(err, collab.ErrNotFound) {
 				return collabLarkBinding{}, false, err
 			}
-			continue // the group was deleted: the topic gets a new one
+			continue // the group was deleted: the chat or topic gets a new one
 		}
-		keep = append(keep, b)
+		if b.RootID == rootID {
+			return b, false, nil
+		}
+		// An ordinary group chat's next table: the same group, anchored at the message that opened it.
+		moved := b
+		moved.RootID = rootID
+		if err := h.collabLarkSaveBindings(ctx, append(keep, moved)); err != nil {
+			return collabLarkBinding{}, false, err
+		}
+		return moved, false, nil
 	}
 	seats, err := collabLarkSeats(ctx, eng, template)
 	if err != nil {
@@ -684,18 +826,25 @@ func (h *Manager) collabLarkBind(ctx context.Context, eng *collab.Engine, templa
 	if err != nil {
 		return collabLarkBinding{}, false, err
 	}
-	b := collabLarkBinding{ChatID: chatID, RootID: rootID, GroupID: g.ID, CreatedAt: time.Now().UTC()}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	next := l.state // the switch and template as they are now; only this method changes the bindings
-	next.Bindings = append(keep, b)
-	if n := len(next.Bindings); n > collabLarkMaxBindings {
-		next.Bindings = next.Bindings[n-collabLarkMaxBindings:]
-	}
-	if err := h.collabLarkSaveLocked(ctx, next); err != nil {
+	b := collabLarkBinding{ChatID: chatID, RootID: rootID, Mode: mode, GroupID: g.ID, CreatedAt: time.Now().UTC()}
+	if err := h.collabLarkSaveBindings(ctx, append(keep, b)); err != nil {
 		return collabLarkBinding{}, false, err
 	}
 	return b, true, nil
+}
+
+// collabLarkSaveBindings saves list as the bindings (the last collabLarkMaxBindings of it), keeping the switch and
+// template as they are now. Only collabLarkBind changes the bindings, under bindMu.
+func (h *Manager) collabLarkSaveBindings(ctx context.Context, list []collabLarkBinding) error {
+	l := &h.collabLark
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next := l.state
+	next.Bindings = list
+	if n := len(next.Bindings); n > collabLarkMaxBindings {
+		next.Bindings = next.Bindings[n-collabLarkMaxBindings:]
+	}
+	return h.collabLarkSaveLocked(ctx, next)
 }
 
 // collabLarkEvent is the engine's listener: an appended message of a group bound to a Feishu topic is queued for the
@@ -783,9 +932,11 @@ func (h *Manager) collabLarkRelay(out collabLarkOut) {
 	}
 	l.mu.Unlock()
 	content := botcard.TextContent(text)
-	// Under the topic's root, in its thread, or nowhere: never as a stray message in the chat.
-	key := feishuReplyUUIDIn(out.binding.RootID, "c", string(out.message), true)
-	if _, _, err := h.replyOrSendOpt(ctx, api, out.binding.ChatID, out.binding.RootID, botcard.TypeText, content, key, true, true); err != nil {
+	// Under the table's root (in a topic, in its thread), or nowhere: never as a stray message in the chat.
+	// An ordinary group chat's line is a reply quoting the message that opened the table, in the chat's main stream.
+	thread := out.binding.inThread()
+	key := feishuReplyUUIDIn(out.binding.RootID, "c", string(out.message), thread)
+	if _, _, err := h.replyOrSendOpt(ctx, api, out.binding.ChatID, out.binding.RootID, botcard.TypeText, content, key, thread, true); err != nil {
 		h.logf("collab: relaying message %s into Feishu: %v", out.message, err)
 		return
 	}
@@ -799,8 +950,8 @@ func (h *Manager) collabLarkRelay(out collabLarkOut) {
 		return
 	}
 	line := i18n.T(h.userLang(), "hub-collab.lark_review_link", i18n.Args{"url": link})
-	key = feishuReplyUUIDIn(out.binding.RootID, "l", string(out.message), true)
-	if _, _, err := h.replyOrSendOpt(ctx, api, out.binding.ChatID, out.binding.RootID, botcard.TypeText, botcard.TextContent(line), key, true, true); err != nil {
+	key = feishuReplyUUIDIn(out.binding.RootID, "l", string(out.message), thread)
+	if _, _, err := h.replyOrSendOpt(ctx, api, out.binding.ChatID, out.binding.RootID, botcard.TypeText, botcard.TextContent(line), key, thread, true); err != nil {
 		h.logf("collab: the review link of group %s: %v", out.binding.GroupID, err)
 	}
 }

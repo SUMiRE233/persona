@@ -21,5 +21,7 @@
   "lark_taken_over": "Taken over: your words are in the group, and nobody answers until you @ someone.",
   "lark_review_link": "The whole roundtable, in Persona Messages: {url}",
   "lark_from_feishu": "from the Feishu topic",
-  "lark_language_name": "English"
+  "lark_language_name": "English",
+  "lark_closed_previous": "This roundtable has ended ({topic}): a new one is starting. Everything said stays in the group.",
+  "lark_opened_chat": "Roundtable opened: {topic}\nAt the table: {members}. Each answer comes back in this chat, quoting this message.\nWhile it runs, @ me with /stop, /summary or /ask <name> <what to add>; anything else you @ me takes over."
 }

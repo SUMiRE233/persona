@@ -18,6 +18,7 @@ import (
 // and names are placeholders.
 
 const (
+	larkPlainChat = "oc_plain"
 	larkRoundChat = "oc_round"
 	larkTopicRoot = "om_root"
 )
@@ -111,6 +112,7 @@ func newLarkWorld(t *testing.T, liaison bool) *larkWorld {
 	tr := &fakeCollabTransport{}
 	w.h.collab.transport = tr
 	w.h.cfg.PublicURL = "https://persona.example.com/" // set before anything relays: the liaison's worker reads it
+	w.api.chatMode(larkRoundChat, "topic")             // the topic group chat of the tests below; larkPlainChat is ordinary
 	t.Cleanup(w.h.stopCollab)
 	lw := &larkWorld{botWorld: w, mux: w.h.routes(), tok: deviceToken("phone-lark", roleFull), tr: tr}
 	if code, out := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab", lw.tok, `{"enabled":true}`); code != http.StatusOK {
@@ -202,6 +204,9 @@ func TestCollabLarkOwnerOpensARoundtableInTheTopicsGroup(t *testing.T) {
 	}
 	if n := lw.api.count("【Claude】view of Claude"); n != 1 {
 		t.Fatalf("Claude's statement was posted %d times", n)
+	}
+	if n := lw.api.count("GET /open-apis/im/v1/chats/" + larkRoundChat); n != 1 {
+		t.Fatalf("the topic group chat's kind was read %d times, want once", n)
 	}
 	// The run's own group, not the template, holds the statements.
 	_, detail := call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups/"+string(b.GroupID), lw.tok, "")
@@ -567,4 +572,119 @@ func TestCollabLarkGroupLinkUsesThePublicAddress(t *testing.T) {
 			t.Errorf("%q → %q %v, want %q", c.base, got, ok, c.want)
 		}
 	}
+}
+
+// plainEvent is the owner's message in an ordinary group chat's main stream (no topic, no thread).
+func plainEvent(id, chat, text string, mentions []map[string]any) []byte {
+	extra := map[string]any{"chat_type": "group", "chat_id": chat}
+	if mentions != nil {
+		extra["mentions"] = mentions
+	}
+	return botMessageEvent(id, "ou_me", "text", textContent(text), extra)
+}
+
+// inPlain is the owner's @bot message in larkPlainChat, once the bot has answered it, with the turns it started run.
+func (lw *larkWorld) inPlain(t *testing.T, id, words string) string {
+	t.Helper()
+	lw.send(t, plainEvent(id, larkPlainChat, "@_user_1 "+words, atBot))
+	got := lw.api.find(t, "/open-apis/im/v1/messages/"+id+"/reply")
+	lw.settle(t)
+	return got
+}
+
+func notInThread(t *testing.T, call string) {
+	t.Helper()
+	if strings.Contains(call, `"reply_in_thread":true`) {
+		t.Fatalf("a line in an ordinary group chat went into a thread: %s", call)
+	}
+}
+
+// An ordinary group chat (#24839): every line goes into the chat's main stream as a reply quoting the message that
+// opened the table, never into a thread; the chat has one table at a time, and a new /圆桌 ends the one in flight with
+// a closing line, then opens the next in the same group; stop, summary and ask act on the current table from anywhere
+// in the chat; the owner's other @s go on as before while no round is in flight. The chat's kind is read once.
+func TestCollabLarkOrdinaryGroupChat(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.api.chatMode(larkPlainChat, "group")
+	groups := lw.groups(t)
+
+	opened := lw.inPlain(t, "om_p1", "/圆桌 发布节奏")
+	notInThread(t, opened)
+	if !strings.Contains(opened, "Claude") {
+		t.Fatalf("opening note: %s", opened)
+	}
+	for _, name := range []string{"Claude", "Codex"} {
+		notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p1/reply", "【"+name+"】view of "+name))
+	}
+	b := lw.bound(t)
+	if b.ChatID != larkPlainChat || b.Mode != collabLarkChat || b.RootID != "om_p1" || lw.groups(t) != groups+1 {
+		t.Fatalf("binding %+v, groups %d → %d", b, groups, lw.groups(t))
+	}
+
+	// The second table while the first is still open (waiting for its chair): the first ends with a closing line under
+	// the message that opened it, the second opens in the same group, anchored at its own message.
+	release := lw.tr.holdTurns()
+	defer release()
+	lw.send(t, plainEvent("om_p2", larkPlainChat, "@_user_1 /roundtable second pass", atBot)) // a turn is held: no settle
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply"))
+	closing := lw.api.find(t, "/open-apis/im/v1/messages/om_p1/reply", "发布节奏", "这一桌已结束")
+	notInThread(t, closing)
+	b2 := lw.bound(t)
+	if b2.GroupID != b.GroupID || b2.RootID != "om_p2" || lw.groups(t) != groups+1 {
+		t.Fatalf("the second table: %+v (first %+v), groups %d", b2, b, lw.groups(t))
+	}
+	d := lw.detail(t, b.GroupID)
+	runs := d["runs"].([]any)
+	if len(runs) != 2 || runs[0].(map[string]any)["status"] != "stopped" || activeRunStatus(d) != "running" {
+		t.Fatalf("runs after the second /roundtable: %v, active %q", runs, activeRunStatus(d))
+	}
+
+	// 停 from the main stream, replying to nothing: the current table's round stops.
+	lw.send(t, plainEvent("om_p3", larkPlainChat, "@_user_1 停", atBot))
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p3/reply"))
+	release()
+	lw.settle(t)
+	if activeRunStatus(lw.detail(t, b.GroupID)) != "" {
+		t.Fatal("停 in the chat did not stop the current table")
+	}
+	if n := lw.api.count("view of"); n != 2 {
+		t.Fatalf("%d statements relayed, want the first table's 2 (the second's held turn was stopped)", n)
+	}
+
+	// With no round in flight, the owner's other @ of the bot is not a takeover: it goes on as before.
+	epoch := groupEpoch(lw.detail(t, b.GroupID))
+	lw.send(t, plainEvent("om_p4", larkPlainChat, "@_user_1 你好", atBot))
+	lw.send(t, plainEvent("om_p5", larkPlainChat, "@_user_1 /ai marker", atBot))
+	eventually(t, 5*time.Second, "the /ai handed to the assistant", func() bool { return slices.Contains(lw.handed(), "om_p5") })
+	if groupEpoch(lw.detail(t, b.GroupID)) != epoch || lw.api.count("/open-apis/im/v1/messages/om_p4/reply") != 0 {
+		t.Fatal("the owner's @ with no round in flight was taken as a takeover")
+	}
+
+	// /ask from the main stream hands the current table's next turn; its answer quotes the table's message.
+	lw.inPlain(t, "om_p6", "/ask codex 补充一下回滚方案")
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "【Codex】view of Codex"))
+
+	// 总结: the chair's summary and the link quote the current table's message, in the main stream.
+	lw.inPlain(t, "om_p7", "总结")
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "【Host】summary by Host"))
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "/messages/source/collab/"+string(b.GroupID)))
+
+	if n := lw.api.count("GET /open-apis/im/v1/chats/" + larkPlainChat); n != 1 {
+		t.Fatalf("the chat's kind was read %d times, want once (cached)", n)
+	}
+	if lw.api.count("GET /open-apis/im/v1/chats/"+larkRoundChat) != 0 {
+		t.Fatal("a chat the owner never opened a table in was looked up")
+	}
+}
+
+// A chat whose kind cannot be read is an ordinary group chat.
+func TestCollabLarkUnknownChatKindIsOrdinary(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, plainEvent("om_u1", "oc_unknown", "@_user_1 /圆桌 发布节奏", atBot))
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_u1/reply"))
+	lw.settle(t)
+	if b := lw.bound(t); b.Mode != collabLarkChat {
+		t.Fatalf("binding %+v, want an ordinary group chat's", b)
+	}
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_u1/reply", "【Claude】view of Claude"))
 }

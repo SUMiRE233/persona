@@ -55,7 +55,9 @@ owner's own messages, system lines, relay drafts and late replies stay in the hu
 liaison is off, from a group no topic is bound to, or for a blocked chat. In a bound topic the owner's @ of the bot
 stops the round, has the chair sum up (`Executor.Summarize`), hands the next turn to a named member, or takes over; a
 member list after the topic seats only those members; the chair's summary is followed by a link to the group on the
-hub's `public_url`. Turning the liaison on is the owner's authorisation for the bot to speak in every bound topic.
+hub's `public_url`. In an ordinary group chat (not a topic group chat) the chat itself is bound to one group with one
+table at a time, and every line goes into the main stream quoting the message that opened the table. Turning the
+liaison on is the owner's authorisation for the bot to speak in every bound topic and group chat.
 See [bots.md](bots.md#roundtables-from-a-topic).
 
 ## 2. Manifest

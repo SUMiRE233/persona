@@ -21,5 +21,7 @@
   "lark_taken_over": "已接管：你的话已记入群里，在你 @ 某人之前没人会接着回答。",
   "lark_review_link": "完整过程见 Persona 消息页：{url}",
   "lark_from_feishu": "来自飞书话题",
-  "lark_language_name": "简体中文"
+  "lark_language_name": "简体中文",
+  "lark_closed_previous": "这一桌已结束（{topic}），开始新的一桌。之前的发言都留在群里。",
+  "lark_opened_chat": "圆桌已开：{topic}\n参会：{members}。每个人的发言会依次发在本群里，并引用这条消息。\n进行中可以 @我 说「停」「总结」或「让 某人 再看一下」；@我 说的其他话算你接管。"
 }

@@ -21,5 +21,7 @@
   "lark_taken_over": "引き取りました：あなたの発言はグループに記録され、誰かを @ するまで誰も答えません。",
   "lark_review_link": "ラウンドテーブル全体は Persona のメッセージで：{url}",
   "lark_from_feishu": "Feishu のトピックから",
-  "lark_language_name": "日本語"
+  "lark_language_name": "日本語",
+  "lark_closed_previous": "このラウンドテーブルは終了しました（{topic}）。新しいものを始めます。これまでの発言はグループに残っています。",
+  "lark_opened_chat": "ラウンドテーブルを開きました：{topic}\n参加者：{members}。各発言はこのメッセージを引用して、このチャットに順番に届きます。\n進行中は私を @ して /stop、/summary、または /ask 名前 補足 と送れます。それ以外の @ は引き取りになります。"
 }
