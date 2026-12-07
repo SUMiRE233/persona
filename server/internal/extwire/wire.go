@@ -519,3 +519,8 @@ type CollabRelayResult struct {
 	Sent      bool `json:"sent"`
 	Duplicate bool `json:"duplicate,omitempty"`
 }
+
+// CollabRoundtableResult answers POST /api/v1/collab/groups/{id}/roundtable: the run it opened.
+type CollabRoundtableResult struct {
+	Run collabwire.GroupRun `json:"run"`
+}

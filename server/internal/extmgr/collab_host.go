@@ -641,5 +641,5 @@ func (h *Manager) startCollabRoundtable(w http.ResponseWriter, r *http.Request, 
 		h.writeCollabErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"run": run})
+	writeJSON(w, extwire.CollabRoundtableResult{Run: run})
 }
