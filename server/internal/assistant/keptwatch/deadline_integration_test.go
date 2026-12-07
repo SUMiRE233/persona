@@ -331,10 +331,10 @@ func TestWakeBySurvivesManagerRebuildAndCancels(t *testing.T) {
 func TestWakeByRefusedByHopLimitRecordsNotice(t *testing.T) {
 	shortDeadlineFloor(t)
 	st := newInstrumentedLaterStore()
-	// relayMaxHops is 3 in package assistant; seed the sender's hop ledger at the cap.
+	// relayMaxHops is 3 in package assistant; seed the sender's hop ledger at the cap with a fresh At (hop memory is 1h).
 	relayBlob, err := json.Marshal(map[string]any{
 		"hops": map[string]any{
-			"main": map[string]any{"hop": 3, "at": "2026-12-06T12:00:00Z"},
+			"main": map[string]any{"hop": 3, "at": time.Now().UTC().Format(time.RFC3339)},
 		},
 	})
 	if err != nil {
