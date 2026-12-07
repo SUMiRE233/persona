@@ -80,6 +80,17 @@ type host struct {
 
 func (h *host) requestStop() { h.stopOnce.Do(func() { close(h.stop) }) }
 
+// stopChild stops the child as a node stops a direct one: its stdin closes first, so a CLI waiting for input ends on
+// EOF, then every process group of its session is signalled (osproc.StopSession). The CLI a shell runs is not
+// necessarily in the shell's group: with job control, an interactive zsh or bash starts it in a group of its own. A
+// signal to the shell's group alone left it running, holding the stdin this runner never closed and the output pipes
+// the runner reads to EOF before it waits for the child, so the runner never reaped the shell, never reported the end
+// and never exited, and the node kept the conversation running. Call it only before the child is reaped.
+func (h *host) stopChild(force bool) error {
+	_ = h.stdin.Close()
+	return osproc.StopSession(h.child.Process.Pid, force)
+}
+
 // Run owns the CLI pipes and its private rendezvous until graceful shutdown.
 // It never reads or writes conversation business state.
 func Run(ctx context.Context, o Options) error {
@@ -309,12 +320,11 @@ func Run(ctx context.Context, o Options) error {
 				running = false
 				continue
 			}
-			_ = h.stdin.Close()
-			_ = osproc.StopGroup(h.child.Process.Pid, false)
+			_ = h.stopChild(false)
 			select {
 			case result = <-exited:
 			case <-time.After(5 * time.Second):
-				_ = osproc.StopGroup(h.child.Process.Pid, true)
+				_ = h.stopChild(true)
 				result = <-exited
 			}
 			running = false
@@ -463,9 +473,9 @@ func (h *host) serve(c net.Conn) {
 				}
 				switch r.Signal {
 				case "term":
-					err = osproc.StopGroup(h.child.Process.Pid, false)
+					err = h.stopChild(false)
 				case "kill":
-					err = osproc.StopGroup(h.child.Process.Pid, true)
+					err = h.stopChild(true)
 				default:
 					err = errors.New("unsupported runner signal")
 				}
