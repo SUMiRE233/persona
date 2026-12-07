@@ -3035,7 +3035,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			// then) it moved the main conversation onto another one (plain claude, not logged in there) for good (#1518).
 			params, err := c.taskSourceParams(ctx, t, c.host.DirectionTaskPrompt(ctx, t, due, now, loc, manual, kb), sourceCwd, c.host.Lang(ctx))
 			if err == nil {
-				params["once_id"] = scheduledrun.DispatchOnceID(t.ID, due, now)
+				params["once_id"] = scheduledDispatchOnceID(dispatch, t, due, now)
 				if err := c.host.ValidateTaskSelections(ctx, t.MachineID, t.SessionID, params, t.PromptSelections); err != nil {
 					return c.failTaskRun(ctx, t, run, err, false)
 				}
@@ -3134,7 +3134,7 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 			resumed.LegacyCompatible = ex.LegacyCompatible && (t.RunExecution == nil || t.RunExecution.LegacyCompatible) &&
 				c.host.TaskOwnOrigin(ctx, t) && !c.MayBeMain(ctx, t.RunSessionID)
 			params := TaskResumeParams(t, TaskPrompt(t, due, now, loc, manual, kb, true), resumed)
-			params["once_id"] = scheduledrun.DispatchOnceID(t.ID, due, now)
+			params["once_id"] = scheduledDispatchOnceID(dispatch, t, due, now)
 			err := c.host.Models().FinishModel(ctx, "task."+t.ID, params, assistantwire.ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort})
 			preparationFailed := err != nil // no task text has been sent while building the model parameters
 			if err == nil {

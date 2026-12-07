@@ -84,6 +84,10 @@ type scheduledDispatchTracker struct {
 	token    string
 	watching bool
 	baseline scheduledrun.Baseline
+	// onceID is the deterministic node idempotency key for this occurrence, derived from the persisted dispatch's
+	// due/startedAt so busy retries and a manager restart redeliver under the same key. Empty for direct RunTask
+	// calls, which derive the key from their due/now arguments.
+	onceID string
 	// busyDeferrable marks the DelayedScheduledDispatch path (dispatchClaimedScheduledRun); the usage-limit retry
 	// tracker has its own recovery and must not take the busy-defer branch.
 	busyDeferrable bool
@@ -349,7 +353,12 @@ func (s *Component) dispatchClaimedScheduledRun(cur Task, w DelayedWait, token s
 			runNow = now
 		}
 	}
-	tracker := &scheduledDispatchTracker{waitID: w.ID, token: token, busyDeferrable: true}
+	tracker := &scheduledDispatchTracker{
+		waitID:         w.ID,
+		token:          token,
+		busyDeferrable: true,
+		onceID:         scheduledrun.DispatchOnceID(d.TaskID, d.Due, d.StartedAt),
+	}
 	_, _ = s.runTaskTracked(cur, d.Due, runNow, false, false, tracker)
 	if tracker.busyDeferred {
 		// The claim is released back to pending with busy backoff (or the occurrence is settled at budget); the

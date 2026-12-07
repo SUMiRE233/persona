@@ -197,6 +197,17 @@ func (tr *scheduledDispatchTracker) markBusy(err error, machine, session string)
 	tr.busySession = session
 }
 
+// scheduledDispatchOnceID returns the stable node idempotency key for a scheduled send. A claimed dispatch carries
+// the occurrence's persisted due/startedAt, which stays identical across busy backoff retries and manager restart
+// recovery (the restored run's wall-clock `now` is not the occurrence identity). Direct RunTask calls without a
+// tracker derive the key from the call's due/now.
+func scheduledDispatchOnceID(dispatch *scheduledDispatchTracker, t Task, due, now time.Time) string {
+	if dispatch != nil && dispatch.onceID != "" {
+		return dispatch.onceID
+	}
+	return scheduledrun.DispatchOnceID(t.ID, due, now)
+}
+
 // deferBusyScheduledDispatch settles a claimed DelayedScheduledDispatch whose send came back as a confirmed
 // undelivered busy refusal. Inside the budget it releases the CAS claim back to pending with the bounded backoff and
 // the updated BusySince/BusyAttempts, then arms a retry that the session-idle edge can wake early. At budget
