@@ -206,7 +206,7 @@ func Run(ctx context.Context, o Options) error {
 	defer func() {
 		// A retained cache can outlive its CLI by an hour. Never signal a reused pid.
 		if (osproc.ProcIdentity{Start: h.meta.ChildStartTime}).StillIs(h.child.Process.Pid) {
-			_ = osproc.StopGroup(h.child.Process.Pid, true)
+			_ = osproc.StopSession(h.child.Process.Pid, true)
 		}
 	}()
 	data, err := json.Marshal(h.meta)
@@ -224,13 +224,13 @@ func Run(ctx context.Context, o Options) error {
 		defer os.Remove(metaPath)
 	}
 	if err != nil {
-		_ = osproc.StopGroup(h.child.Process.Pid, true)
+		_ = osproc.StopSession(h.child.Process.Pid, true)
 		<-exited
 		return err
 	}
 	if o.ready != nil {
 		if err := o.ready(h.meta); err != nil {
-			_ = osproc.StopGroup(h.child.Process.Pid, true)
+			_ = osproc.StopSession(h.child.Process.Pid, true)
 			<-exited
 			return err
 		}
