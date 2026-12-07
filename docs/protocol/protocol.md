@@ -3201,6 +3201,9 @@ the approval/display equivalence for folded calls; ST4 adds the S2 high-sensitiv
 default.
 
 The `mcp.tools` reply (`assistantwire.MCPToolsReply`) carries an optional `folding` boolean (`json:"folding,omitempty"`).
+Full catalog replies may also carry `tool_language`, the owner locale used to localize the definitions. The node forwards
+it to `personad mcp` so the watcher can distinguish a language change from incidental changes to tool descriptions.
+With an older peer that omits it, the watcher still compares descriptions when deciding whether to announce an update.
 It is absent (false) when `assistant.tool_folding` is explicitly off (the byte-identical rollback to the legacy
 marks and full advertisement; an unset stored value reads as on since ST4), when `assistant.load_all_tools` is on,
 when the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the scene
@@ -7120,7 +7123,7 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 //          "accept":[{"id":"<to-do id>","title","detail"?:"what changed","from"?,"link"?,"waited_s","asked_at":"…","handled"?:true,"verdict"?:"the verdict line","outcome"?:"done|cannot|decide","recommend"?:"…"}],  // to-dos waiting to be verified, or whose conclusion waits for the owner, the longest waiting first. On reads, handled:true means that exact round has ended.
 //          "later"?:[{"id":"<question id>","title":"what was asked (a line)","from"?,"link"?:"<the Agent's chat>","machine_id"?,"session_id"?,"waited_s"}],"later_total"?:3,  // questions Agents left for a briefing (urgent false), the oldest first, at most 10; both left out when the queue is empty; the Handled button posts the id to POST /api/v1/later/{id}/handled
 //          "progress":[{"id":"<to-do id>","title","stage"?:"plan|develop|review|merge|deploy|verify","stage_kind"?:"code|general"}],"progress_total":2,  // open to-dos whose Agents are working, the longest open first, at most 8
-//          "topic_progress"?:[{"conversation_id","topic_id","title","status","changed"?,"why"?,"next"?,"evidence_item_ids"?,"todo_id"?,"target_conversation_id"?,"source_item_id"?,"next_action"?,"blockers"?,"milestones"?}]  // additive fresh Conversation Topics deltas; linked next/blockers are canonical Journey facts, omitted when empty and excluded from extension feed projections
+//          "topic_progress"?:[{"conversation_id","topic_id","title","status","changed"?,"why"?,"next"?,"evidence_item_ids"?,"todo_id"?,"target_conversation_id"?,"source_item_id"?,"next_action"?,"blockers"?,"milestones"?}]  // additive current Conversation Topics deltas; linked next/blockers are canonical Journey facts, omitted when empty and excluded from extension feed projections
 //          "setup"?:[{"id":"delegate|standing_authorizations|task_trust|triage_decide|triage_auto_continue|triage_wake|leaders|review_sample|independent_review|supervisor_tier",
 //                     "setting":"agents.delegate","count":4,"minutes"?:31,"text":"the whole line, in the hub's language","link"?:"<its settings page in the web app>"}]}
 //         setup (#5085, `docs/assistant/assistant.md` ("Recommended setup")): which mechanism that is off would have removed how many (`count`) of the last 7 days' asks or
