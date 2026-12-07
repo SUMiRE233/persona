@@ -14,31 +14,47 @@ assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname) && origi
 
 // Preview can proxy /api to the mock hub but cannot rewrite <base>. Model the production proxy stripping its
 // prefix and passing X-Forwarded-Prefix, then apply the same HTML replacement as the hub's withBase.
-async function serveUnderPrefix(context, prefix) {
+async function serveUnderPrefix(page, prefix, isTearingDown) {
+  const context = page.context();
   await context.route((url) => url.origin === origin.origin && url.pathname.startsWith(prefix + "/"), async (route) => {
-    const url = new URL(route.request().url());
-    url.pathname = url.pathname.slice(prefix.length);
-    const response = await route.fetch({
-      url: url.href,
-      headers: { ...await route.request().allHeaders(), "x-forwarded-prefix": prefix, "accept-encoding": "identity" },
-    });
-    if (!route.request().isNavigationRequest()) {
-      await route.fulfill({ response });
-      return;
+    const request = route.request();
+    try {
+      const url = new URL(request.url());
+      url.pathname = url.pathname.slice(prefix.length);
+      const response = await route.fetch({
+        url: url.href,
+        headers: { ...await request.allHeaders(), "x-forwarded-prefix": prefix, "accept-encoding": "identity" },
+      });
+      if (!request.isNavigationRequest()) {
+        await route.fulfill({ response });
+        return;
+      }
+      const html = await response.text();
+      const baseTag = '<base href="/" />';
+      assert.ok(html.includes(baseTag), "Preview did not serve the built web shell");
+      const headers = response.headers();
+      delete headers["content-length"];
+      await route.fulfill({ response, headers, body: html.replace(baseTag, `<base href="${prefix}/" />`) });
+    } catch (error) {
+      const closedError = /Target page, context or browser has been closed|Request context disposed|[Rr]esponse has been disposed/;
+      if ((context.isClosed() || page.isClosed()) && error instanceof Error && closedError.test(error.message)) {
+        await route.fallback();
+        return;
+      }
+      if (isTearingDown()) {
+        // Playwright suppresses handler rejections after unrouting, so keep unexpected errors visible and fatal.
+        console.error(error);
+        process.exitCode = 1;
+      }
+      throw error;
     }
-    const html = await response.text();
-    const baseTag = '<base href="/" />';
-    assert.ok(html.includes(baseTag), "Preview did not serve the built web shell");
-    const headers = response.headers();
-    delete headers["content-length"];
-    await route.fulfill({ response, headers, body: html.replace(baseTag, `<base href="${prefix}/" />`) });
   });
 }
 
 async function check(browser, prefix) {
   const context = await browser.newContext({ serviceWorkers: "block" });
+  let tearingDown = false;
   try {
-    if (prefix) await serveUnderPrefix(context, prefix);
     await context.addInitScript(() => {
       localStorage.setItem("persona.token", "mock");
       localStorage.setItem("persona.language", "en");
@@ -46,6 +62,7 @@ async function check(browser, prefix) {
     // Leave the socket open without a server hello. The store deliberately refreshes /assistant after hello.
     await context.routeWebSocket((url) => url.pathname.endsWith("/api/v1/ws"), () => {});
     const page = await context.newPage();
+    if (prefix) await serveUnderPrefix(page, prefix, () => tearingDown);
     const reads = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
@@ -66,7 +83,11 @@ async function check(browser, prefix) {
       `${path} assistant starts at ${started} ms, first asset ends at ${firstAssetEnd} ms`);
     console.log(`PASS ${path} assistant started at ${started.toFixed(1)} ms, first asset finished at ${firstAssetEnd.toFixed(1)} ms`);
   } finally {
-    await context.close();
+    tearingDown = true;
+    if (!context.isClosed()) {
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
   }
 }
 
