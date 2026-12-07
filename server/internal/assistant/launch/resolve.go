@@ -899,19 +899,11 @@ func resolveRuntimeChannel(
 					return fbRT, fbCH, SourceLauncherDefault(), chSrc, preferSwitchNotice(n, fbNotice), nil
 				}
 			}
-			// Skip an actively unhealthy pair. When the caller explicitly named BOTH dimensions, the dead combination
-			// is refused before start with the machine's healthy alternatives (X6): a fully explicit choice is never
-			// silently switched. Otherwise fall back to a healthy pair and report the switch.
-			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) {
-				if isExplicitSource(merged.runtime.src) && isExplicitSource(merged.channel.src) {
-					return RuntimeDecl{}, ChannelDecl{}, Source{}, Source{}, noNotice, channelUnavailableFailure{
-						Refusal:      fail.NewRefusal(fail.NewCode("launch.channel.not_ready")),
-						machine:      machine.id,
-						channel:      chName,
-						reason:       ChannelBlockNotReady(),
-						alternatives: runnableAlternatives(machine, rtName, chName, merged.model.val, finalCap, facts),
-					}
-				}
+			// Skip non-explicit actively unhealthy pair when a healthy alternative exists. A fully explicit
+			// runtime+channel (including a legacy launcher expansion) is intentionally passed through to the
+			// downstream launcher-health recovery / placement / agent-start state machines, which probe recovery
+			// or detour to another machine; hard-refusing here broke those core flows (space R2 review round 1).
+			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) && (!isExplicitSource(merged.runtime.src) || !isExplicitSource(merged.channel.src)) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}
 				rtSrc, chSrc := SourceLauncherDefault(), SourceLauncherDefault()
 				if isExplicitSource(merged.runtime.src) {
