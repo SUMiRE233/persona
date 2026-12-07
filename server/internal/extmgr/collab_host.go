@@ -571,7 +571,7 @@ func (h *Manager) collabRunControl(action string) func(http.ResponseWriter, *htt
 			h.writeCollabErr(w, err)
 			return
 		}
-		writeJSON(w, map[string]any{"group": g, "run": run})
+		writeJSON(w, extwire.CollabRunResult{Group: g, Run: run})
 	}
 }
 
@@ -616,5 +616,5 @@ func (h *Manager) postCollabRelay(w http.ResponseWriter, r *http.Request, eng *c
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, map[string]any{"sent": res})
+	writeJSON(w, extwire.CollabRelayResult{Sent: true, Duplicate: res != nil && res.Duplicate})
 }
