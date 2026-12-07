@@ -220,3 +220,79 @@ func TestScheduledTaskThreadDeliveryRefusesNonOptedInChat(t *testing.T) {
 		t.Fatalf("posted into non-opted-in chat: %+v", posts)
 	}
 }
+
+// A delivery-anchored task whose source conversation is the owner's MAIN conversation (a one-off
+// schedule_followup created from the main chat keeps SessionID=main under the default push=every,
+// see isolateScheduledConversation) must never redirect the main chat's ordinary mirror into the
+// configured Feishu topic: the main turn keeps the private DM/Sync path and the thread is not
+// bound to the main session, so a later topic reply cannot route into the main chat (#25018, P2 B
+// follow-up to #17139).
+func TestMainConversationDeliveryAnchorDoesNotHijackMainMirror(t *testing.T) {
+	needsLarkLayer(t)
+	e := newThreadEnv(t, nil)
+	// Main-chat Sync mirror is on; private DM pushes are off. The buggy anchor forced the thread
+	// path regardless of these switches; the fixed main path uses Sync and the owner's private chat.
+	e.features = FeishuFeatures{Main: true, Sync: true, Cards: true, Pushes: false}
+	e.chats = []string{"oc_private", testChat}
+
+	var posts []map[string]any
+	e.f.answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+		var p map[string]any
+		_ = json.Unmarshal(raw, &p)
+		posts = append(posts, p)
+		return map[string]any{"message_id": "om_main_card"}, nil
+	})
+
+	// The main conversation's last ordinary turn (the mirror reads the device's last turn items).
+	e.f.setItems(
+		proto.Item{Role: "user", Kind: proto.KindText, Text: "What is the weather today?"},
+		proto.Item{Role: "assistant", Kind: proto.KindText, Text: "It is sunny and 22C."},
+	)
+	e.sessions("server", proto.Session{SessionID: "m1", Assistant: true})
+
+	// Delivery anchor points at testChat/om_origin_root, but the task is sourced from the main
+	// session m1 and has no separate run conversation: TaskDeliveryForConversation's source-session
+	// fallback matches it for m1.
+	setTasks(e.s, schedule.Task{
+		ID:        "rt_main_anchor",
+		Title:     "Main-sourced follow-up",
+		Prompt:    "Check something later",
+		Repeat:    schedule.RepeatOnce,
+		Enabled:   true,
+		MachineID: "server",
+		SessionID: "m1",
+		Delivery: &schedule.TaskDelivery{
+			Channel:  channel.Feishu,
+			ChatID:   assistantwire.FeishuChatID(testChat),
+			ThreadID: assistantwire.FeishuThreadID("om_origin_root"),
+		},
+	})
+
+	before := len(posts)
+	e.s.feishuMirror(context.Background(), "server", "m1")
+	if len(posts) != before+1 {
+		t.Fatalf("expected exactly one main mirror post, got %d posts: %+v", len(posts)-before, posts)
+	}
+	post := posts[len(posts)-1]
+	if post["chat_id"] == testChat || post["in_thread"] == true || post["no_detour"] == true || post["reply_to"] == "om_origin_root" {
+		t.Fatalf("main conversation mirror was redirected into the delivery thread: %+v", post)
+	}
+	if _, hasChat := post["chat_id"]; hasChat {
+		t.Fatalf("main DM mirror must omit chat_id (owner private chat), got %+v", post)
+	}
+	if card, _ := post["card"].(string); !strings.Contains(card, "It is sunny and 22C.") {
+		t.Fatalf("main DM card missing the main turn answer: %s", card)
+	}
+
+	// An owner reply in the anchored topic must not be bound to m1 by the main mirror's send.
+	// With no topic_sessions binding and the group's default always-todo mode, it only gets a hint
+	// note and is never handed to the main conversation.
+	reply := topicEvent("om_main_reply_1", "Continue from the main chat")
+	reply.Message.ThreadID = "om_origin_root"
+	e.deliver(reply)
+	for _, h := range handoffs(e.f) {
+		if h.session == "m1" && strings.Contains(h.text, "Continue from the main chat") {
+			t.Fatalf("topic reply was routed into the main conversation via the hijacked binding: %+v", h)
+		}
+	}
+}
