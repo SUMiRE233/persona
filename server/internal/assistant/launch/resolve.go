@@ -181,6 +181,8 @@ func (r ResolvedLaunch) Accept(v ResolvedLaunchVisitor) {
 
 func isExplicitSource(s Source) bool { return s != (Source{}) && s.IsExplicit() }
 
+func isPinnedSource(s Source) bool { return isExplicitSource(s) || s == SourcePreset() }
+
 // SameExplicitChoices reports whether r and other agree on every dimension that was explicitly chosen by the caller.
 // Used when re-resolving a persisted launch after live facts change: an explicit drift must fail rather than silently change.
 func (r ResolvedLaunch) SameExplicitChoices(other ResolvedLaunch) bool {
@@ -881,11 +883,11 @@ func resolveRuntimeChannel(
 				}
 				return RuntimeDecl{}, ChannelDecl{}, Source{}, Source{}, noNotice, readonlyLauncherFailure(machine, rtDecl, facts)
 			}
-			// Skip non-explicit runtime that cannot enforce the required capability (e.g. readonly).
-			if !runtimeSupportsCapability(rtDecl, finalCap, facts.caller.promptReadonly) && !isExplicitSource(merged.runtime.src) {
+			// Skip default runtime that cannot enforce the required capability (e.g. readonly).
+			if !runtimeSupportsCapability(rtDecl, finalCap, facts.caller.promptReadonly) && !isPinnedSource(merged.runtime.src) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}
 				chSrc := SourceLauncherDefault()
-				if isExplicitSource(merged.channel.src) {
+				if isPinnedSource(merged.channel.src) {
 					req.channel = opt.Some(chName)
 					chSrc = merged.channel.src
 				}
@@ -899,18 +901,20 @@ func resolveRuntimeChannel(
 					return fbRT, fbCH, SourceLauncherDefault(), chSrc, preferSwitchNotice(n, fbNotice), nil
 				}
 			}
-			// Skip non-explicit actively unhealthy pair when a healthy alternative exists. A fully explicit
-			// runtime+channel (including a legacy launcher expansion) is intentionally passed through to the
+			// Skip a non-pinned actively unhealthy pair when a healthy alternative exists. A pinned
+			// runtime+channel (fully explicit, or a preset expansion) is intentionally passed through to the
 			// downstream launcher-health recovery / placement / agent-start state machines, which probe recovery
 			// or detour to another machine; hard-refusing here broke those core flows (space R2 review round 1).
-			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) && (!isExplicitSource(merged.runtime.src) || !isExplicitSource(merged.channel.src)) {
+			// X6 dead-auth evidence is different: it is projected as channelNotLoggedIn and rejected earlier by
+			// validatePairOnMachine with launch.channel.not_logged_in plus healthy alternatives, even when pinned.
+			if machine.isPairUnhealthy(rtDecl.name, chDecl.name) && (!isPinnedSource(merged.runtime.src) || !isPinnedSource(merged.channel.src)) {
 				req := pairRequest{model: merged.model.val, capability: finalCap}
 				rtSrc, chSrc := SourceLauncherDefault(), SourceLauncherDefault()
-				if isExplicitSource(merged.runtime.src) {
+				if isPinnedSource(merged.runtime.src) {
 					req.runtime = opt.Some(rtName)
 					rtSrc = merged.runtime.src
 				}
-				if isExplicitSource(merged.channel.src) {
+				if isPinnedSource(merged.channel.src) {
 					req.channel = opt.Some(chName)
 					chSrc = merged.channel.src
 				}
@@ -927,8 +931,7 @@ func resolveRuntimeChannel(
 			// When both runtime and channel come from space/model defaults (not explicit or preset)
 			// and an explicit model does not match the default pair, route to a healthy pair that serves it.
 			if !merged.model.val.IsNone() && isExplicitSource(merged.model.src) &&
-				!isExplicitSource(merged.runtime.src) && !isExplicitSource(merged.channel.src) &&
-				merged.runtime.src != SourcePreset() && merged.channel.src != SourcePreset() {
+				!isPinnedSource(merged.runtime.src) && !isPinnedSource(merged.channel.src) {
 				q := unwrapModelQuery(merged.model.val)
 				curCands := buildPairCandidatesNoAlts(machine, rtDecl, chDecl)
 				if !modelMatchesCandidates(q, curCands) {
@@ -947,8 +950,7 @@ func resolveRuntimeChannel(
 			return rtDecl, chDecl, merged.runtime.src, merged.channel.src, noNotice, nil
 		}
 		// If neither is explicit nor from a preset, allow fallback to a runnable default pair on this machine.
-		if !isExplicitSource(merged.runtime.src) && !isExplicitSource(merged.channel.src) &&
-			merged.runtime.src != SourcePreset() && merged.channel.src != SourcePreset() {
+		if !isPinnedSource(merged.runtime.src) && !isPinnedSource(merged.channel.src) {
 			fbRT, fbCH, fbNotice, fbOK := selectBestPair(machine, pairRequest{
 				model:      merged.model.val,
 				capability: finalCap,
@@ -958,7 +960,7 @@ func resolveRuntimeChannel(
 			}
 		}
 		// If only runtime is explicit (channel came from default), try another runnable channel for that runtime.
-		if isExplicitSource(merged.runtime.src) && !isExplicitSource(merged.channel.src) && merged.channel.src != SourcePreset() {
+		if isExplicitSource(merged.runtime.src) && !isPinnedSource(merged.channel.src) {
 			fbRT, fbCH, fbNotice, fbOK := selectBestPair(machine, pairRequest{
 				runtime:    opt.Some(rtName),
 				model:      merged.model.val,
@@ -969,7 +971,7 @@ func resolveRuntimeChannel(
 			}
 		}
 		// If only channel is explicit (runtime came from default), try another runnable runtime on that channel.
-		if !isExplicitSource(merged.runtime.src) && merged.runtime.src != SourcePreset() && isExplicitSource(merged.channel.src) {
+		if !isPinnedSource(merged.runtime.src) && isExplicitSource(merged.channel.src) {
 			fbRT, fbCH, fbNotice, fbOK := selectBestPair(machine, pairRequest{
 				channel:    opt.Some(chName),
 				model:      merged.model.val,
@@ -1001,9 +1003,9 @@ func resolveRuntimeChannel(
 		return fbRT, fbCH, rtSrc, chSrc, fbNotice, nil
 	}
 
-	// If a single non-explicit dimension (runtime or channel) had no eligible pair (e.g. readonly or unhealthy),
-	// try relaxing that non-explicit dimension before refusing.
-	if hasRT && !isExplicitSource(merged.runtime.src) {
+	// If a single non-pinned dimension (runtime or channel) had no eligible pair (e.g. readonly or unhealthy),
+	// try relaxing that non-pinned dimension before refusing.
+	if hasRT && !isPinnedSource(merged.runtime.src) {
 		rtName := unwrapRuntimeName(merged.runtime.val)
 		altRT, altCH, altNotice, altOK := selectBestPair(machine, pairRequest{
 			model:      merged.model.val,
@@ -1020,7 +1022,7 @@ func resolveRuntimeChannel(
 			return altRT, altCH, SourceLauncherDefault(), SourceLauncherDefault(), notice, nil
 		}
 	}
-	if hasCH && !isExplicitSource(merged.channel.src) {
+	if hasCH && !isPinnedSource(merged.channel.src) {
 		chName := unwrapChannelName(merged.channel.val)
 		altRT, altCH, altNotice, altOK := selectBestPair(machine, pairRequest{
 			model:      merged.model.val,
