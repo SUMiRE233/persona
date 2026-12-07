@@ -116,6 +116,10 @@ func testNode(t testing.TB) (*Node, string) {
 // custom PERSONA_HOME, the former name with or without an alias, a link, none at all) start from it.
 func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 	t.Helper()
+	// t.TempDir registers the removal of all the test's temporary directories at its first call, and cleanups run
+	// last-registered first. Called here, before the stop registered below, that removal runs after every conversation
+	// has stopped, whatever directory a test hands its conversations later.
+	_ = t.TempDir()
 	home := shortTempDir(t)
 	n := &Node{home: home, dir: filepath.Join(home, ".persona"), paths: map[string]string{}, files: map[string]*transcript.File{}, procs: map[string]*assistantProc{},
 		agents: map[string]host.Agent{}, watches: map[string]*watch{}, state: &stateFile{Sessions: map[string]sessionState{}},
