@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -73,11 +74,33 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 	return end
 }
 
+// shortTempDir is a temporary directory under /tmp, short enough for the Unix sockets a runner binds under it
+// (<home>/.persona/run/runners/<conversation id>.sock.boot, and the mirror under <HOME>/.cache when that is too long).
+// sun_path holds 108 bytes on Linux and 104 on macOS; t.TempDir() carries the test's name and sits under TMPDIR, which
+// is long on macOS and under the server test runner (/tmp/pst-…/tmp). Like t.TempDir(), its removal must succeed: a
+// process still writing there when the test ends is a failure, not a leftover.
+func shortTempDir(t testing.TB) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return t.TempDir()
+	}
+	dir, err := os.MkdirTemp("/tmp", "pn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("shortTempDir cleanup: %v", err)
+		}
+	})
+	return dir
+}
+
 // testNode is a Node as New leaves it: identity.PrepareHome has made its private data directory, <home>/.persona,
 // before anything runs. Every Claude and Codex conversation is hosted by a runner launched with --data-dir (the
 // runner refuses an empty one), and tests derive the expected layout from home, so the fixture keeps the default
-// layout rather than a separate temporary directory (which would make it a custom data directory). Long socket paths
-// are handled by noderunner's deterministic short-socket mirror.
+// layout rather than a separate temporary directory (which would make it a custom data directory). home is a
+// shortTempDir, so the runner's sockets fit in the default layout wherever the tests run.
 func testNode(t testing.TB) (*Node, string) {
 	t.Helper()
 	n, home := testNodeBeforePrepareHome(t)
@@ -92,7 +115,7 @@ func testNode(t testing.TB) (*Node, string) {
 // custom PERSONA_HOME, the former name with or without an alias, a link, none at all) start from it.
 func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 	t.Helper()
-	home := t.TempDir()
+	home := shortTempDir(t)
 	n := &Node{home: home, dir: filepath.Join(home, ".persona"), paths: map[string]string{}, files: map[string]*transcript.File{}, procs: map[string]*assistantProc{},
 		agents: map[string]host.Agent{}, watches: map[string]*watch{}, state: &stateFile{Sessions: map[string]sessionState{}},
 		// The scripted shell is ready as soon as the fake creates it. Tests of shell readiness opt back into
