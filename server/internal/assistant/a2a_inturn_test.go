@@ -157,7 +157,7 @@ func TestInTurnBlockWakePathLeavesConversationRelays(t *testing.T) {
 	if n := s.queueRelay("conv1", msg); n != 1 {
 		t.Fatalf("queueRelay = %d", n)
 	}
-	s.holdConversationInTurn("conv1", msg)
+	s.holdConversationInTurn(ctx, "conv1", msg)
 	if merged := s.inTurnBlock(ctx, "conv1", false); merged != "" {
 		t.Fatalf("the wake-merge path must not take conversation relays: %q", merged)
 	}

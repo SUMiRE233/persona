@@ -56,14 +56,16 @@ func (s *Service) a2aHoldInTurn(ctx context.Context, t *a2aTask, i int, to, from
 
 // holdConversationInTurn keeps a queued conversation_send relay for the receiving conversation's next Persona tool
 // call, so a parent/reporting-chain message reaches a running turn in the same in-turn block as child reports and cards
-// (X7/G22). The note carries the message; showing it claims the matching entry out of the durable relay queue.
-func (s *Service) holdConversationInTurn(to string, msg relayMsg) {
+// (X7/G22). The note carries the message; showing it claims the matching entry out of the durable relay queue. The
+// rendered text uses the same quoteWords projection as the ordinary end-of-turn delivery.
+func (s *Service) holdConversationInTurn(ctx context.Context, to string, msg relayMsg) {
 	if to == "" || msg.Tool != "conversation_send" {
 		return
 	}
 	once := relayMsgID(to, msg)
 	m := msg
-	s.a2aInTurn.Hold(to, convinturn.Key(once), msg.At, inTurnNote{at: msg.At, text: relayText(msg), conv: &m})
+	w := s.quoteWords(ctx, msg.Quote)
+	s.a2aInTurn.Hold(to, convinturn.Key(once), msg.At, inTurnNote{at: msg.At, text: relayText(msg, w), conv: &m})
 }
 
 // a2aAttachInTurn adds to res, the result of a tool call by assistant conversation session, what is kept for it that it

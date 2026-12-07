@@ -2707,7 +2707,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			s.spawnReported(self, c.SessionID) // a conversation conversation_new opened reports back (spawned.go)
 			// X7/G22: keep the cross-conversation message for the receiver's next Persona tool call in this same
 			// running turn, exactly like child reports and cards; the durable queue remains the end-of-turn fallback.
-			s.holdConversationInTurn(c.SessionID, msg)
+			s.holdConversationInTurn(ctx, c.SessionID, msg)
 		}
 		s.publish(ctx) // the receiver shows it waiting above its composer
 		if running {
