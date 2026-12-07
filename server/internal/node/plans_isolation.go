@@ -112,6 +112,9 @@ func removeClaudePlansIsolation(nodeDir, cwd, sessionID string) error {
 		}
 		// Remove the now-empty per-cwd plans root; os.Remove fails when it still holds other sessions.
 		_ = os.Remove(filepath.Join(cwd, filepath.FromSlash(claudePlansDirRel)))
+		// Remove the now-empty .persona root as well so a repository that only used plan isolation is left with no
+		// empty .persona/ directory. os.Remove is non-recursive: it succeeds only when nothing else lives under it.
+		_ = os.Remove(filepath.Join(cwd, ".persona"))
 	}
 	if nodeDir != "" && sessionID != "" {
 		if err := os.Remove(claudePlanSettingsPath(nodeDir, sessionID)); err != nil && !os.IsNotExist(err) && firstErr == nil {
@@ -136,4 +139,17 @@ func (n *Node) cleanupClaudePlansIsolation(sessionID, cwd string) {
 	if err := removeClaudePlansIsolation(n.dir, cwd, sessionID); err != nil {
 		n.logf("claude plans isolation cleanup for session %s: %v", sessionID, err)
 	}
+}
+
+// plansIsolationCwd returns the working directory the session's per-session plan isolation was prepared under. The
+// durable node session record is authoritative (the after-exit retire branch no longer has a live agent row); the
+// live agent row is a fallback for other call paths. An empty result makes cleanup touch only the node-data settings.
+func (n *Node) plansIsolationCwd(sessionID string) string {
+	if st, ok := n.state.get(sessionID); ok && strings.TrimSpace(st.Cwd) != "" {
+		return st.Cwd
+	}
+	if a, ok := n.agent(sessionID); ok && strings.TrimSpace(a.Cwd) != "" {
+		return a.Cwd
+	}
+	return ""
 }

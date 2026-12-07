@@ -394,11 +394,12 @@ func (s *Component) ExecDeclOf(ctx context.Context, computers bool, purpose stri
 					}
 					d.channelNotLoggedIn[rec.Machine][rec.Channel] = true
 				}
-				// X6: a native START that the CLI refused with a sign-in / auth-refresh error is direct dispatch
-				// evidence even without an explicit sign-in check (the #24277 picker contract via SignedOut is left
-				// unchanged). Fold the recent start failure into unhealthy pairs so the catalog projection
-				// (ProjectCatalog) and pair selection (selectBestPair) skip it and a2a_send falls back to a healthy
-				// same-machine combination; the explicit-dead-combo refusal and alternatives use the same set.
+				// X6: a native START whose sign-in / auth-refresh failed is direct dispatch evidence even without an
+				// explicit sign-in check or a coded not-logged-in refusal (the #24277 picker contract via
+				// LauncherHealth.SignedOut / SignedOutAt is left untouched). Record it in ExecDecl.channelNotLoggedIn
+				// for the trust window: the existing channelReadyOnMachine / validatePairOnMachine path then excludes
+				// the channel from ProjectCatalog, auto-switches implicit dispatch to a healthy same-machine combo,
+				// and refuses an explicit dead combo with launch.channel.not_logged_in plus runnableAlternatives.
 				foldNativeStartAuthFailure(&d, rec, now)
 				continue
 			}
@@ -470,25 +471,30 @@ func (d ExecDecl) catalog(machine string) proto.ExecutionCatalog {
 	return out
 }
 
-// foldNativeStartAuthFailure records a recent native START sign-in / auth-refresh failure as an
-// unhealthy (runtime, channel) pair (X6). This drives the catalog projection and pair selection
-// to skip the dead channel and fall back to a healthy combination, while leaving the #24277
-// SignedOut picker contract (explicit sign-in check or coded refusal only) unchanged. Check/session
-// sources, explicitly signed-out records and stale records are not folded here.
+// foldNativeStartAuthFailure records a recent native START sign-in / auth-refresh failure as the neutral
+// not-logged-in channel flag on d (X6). It feeds the same ExecDecl.channelNotLoggedIn fact an explicit sign-in
+// check's recent SignedOut record feeds, so ProjectCatalog excludes the channel, selectBestPair and
+// runnableAlternatives skip it, and validatePairOnMachine rejects a single- or double-dimension explicit dead
+// channel with launch.channel.not_logged_in and the healthy alternatives list; implicit dispatch switches to a
+// healthy same-machine combination. It never writes LauncherHealth.SignedOutAt and never changes SignedOut(), so
+// the #24277 picker contract (an explicit check or a coded refusal only) stays exactly as merged. Check/session
+// sources, records an explicit sign-in check already covers (SignedOut inside the trust window), and stale
+// records are not folded. The recoverable unhealthyPairs path remains reserved for usage_limit / timeout /
+// not_in_terminal / other failures, whose pinned/explicit pairs pass through resolve.go to the downstream
+// launcher-health-recovery / tasks-placement state machines.
 func foldNativeStartAuthFailure(d *ExecDecl, rec LauncherHealth, now time.Time) {
 	if d == nil || rec.State != HealthNotLoggedIn || rec.ChannelKind != proto.ChannelNative ||
 		rec.Source != HealthSourceStart || rec.Channel == "" || rec.SignedOut(now) ||
 		rec.CheckedAt.IsZero() || now.Sub(rec.CheckedAt) >= HealthSignedOutTrust {
 		return
 	}
-	rt, ch := d.unhealthyPairOf(rec)
-	if ch == "" {
-		return
+	if d.channelNotLoggedIn == nil {
+		d.channelNotLoggedIn = map[string]map[string]bool{}
 	}
-	if d.unhealthyPairs == nil {
-		d.unhealthyPairs = map[string][][2]string{}
+	if d.channelNotLoggedIn[rec.Machine] == nil {
+		d.channelNotLoggedIn[rec.Machine] = map[string]bool{}
 	}
-	d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, ch})
+	d.channelNotLoggedIn[rec.Machine][rec.Channel] = true
 }
 
 // unhealthyPairOf maps one failing LauncherHealth record to the (runtime, channel) pair it affects,

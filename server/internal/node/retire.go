@@ -98,7 +98,17 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 		if !afterExit || guard.Active {
 			return false, nil
 		}
-		return n.closeExited(ctx, id)
+		closed, err := n.closeExited(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		// X10: the agent already exited on its own and retire(afterExit=true) reclaimed its kept shell, so remove
+		// this session's isolated plan directory and merged settings file exactly as the still-running close path
+		// does above. The live agent row is gone in this branch; the durable session record carries the cwd.
+		if closed {
+			n.cleanupClaudePlansIsolation(id, n.plansIsolationCwd(id))
+		}
+		return closed, nil
 	}
 	defer unlock()
 	if guard.Active {

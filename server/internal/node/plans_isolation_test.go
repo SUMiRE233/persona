@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // X10: plan isolation writes a per-session plans directory under the cwd and a merged settings file whose
@@ -102,10 +104,85 @@ func TestRemoveClaudePlansIsolationPrecise(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(activePlans, "plan-2.md")); err != nil || string(raw) != "active plan" {
 		t.Fatalf("active session plan file lost: %s %v", raw, err)
 	}
+	// With a sibling session still isolated, the shared plans root and the .persona root stay (os.Remove is
+	// non-recursive and fails on the remaining session directory).
+	if _, err := os.Stat(filepath.Join(cwd, ".persona", "plans")); err != nil {
+		t.Fatalf("the plans root must survive while a sibling session is active: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".persona")); err != nil {
+		t.Fatalf("the .persona root must survive while a sibling session is active: %v", err)
+	}
 
 	// Removing again is idempotent.
 	if err := removeClaudePlansIsolation(nodeDir, cwd, closedID); err != nil {
 		t.Fatalf("second remove: %v", err)
+	}
+}
+
+// When the closed session was the only plan-isolation user in the cwd, cleanup removes the session directory,
+// the empty plans root and the empty .persona root so a clean user repository is left without an empty .persona/.
+func TestRemoveClaudePlansIsolationRemovesEmptyPersonaRoot(t *testing.T) {
+	cwd := t.TempDir()
+	nodeDir := t.TempDir()
+	const id = "only-session"
+
+	settingsPath, plansDir, err := prepareClaudePlansIsolation(nodeDir, cwd, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plansDir, "plan.md"), []byte("plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeClaudePlansIsolation(nodeDir, cwd, id); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	for _, path := range []string{
+		plansDir,
+		filepath.Join(cwd, ".persona", "plans"),
+		filepath.Join(cwd, ".persona"),
+		settingsPath,
+	} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("path %q must be removed, stat err=%v", path, err)
+		}
+	}
+}
+
+// X10 retire wiring: when the Agent already exited by itself and session.retire runs with after_exit=true, the
+// closeExited branch reclaims the kept shell and must run the same per-session plan-isolation cleanup as the
+// still-running close path, reading the cwd from the durable session record.
+func TestRetireAfterExitCleansClaudePlansIsolation(t *testing.T) {
+	n, f, cwd := closeAfterExitFixture(t)
+	const id = sidA
+
+	settingsPath, plansDir, err := prepareClaudePlansIsolation(n.dir, cwd, id, "")
+	if err != nil {
+		t.Fatalf("prepare plans isolation: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(plansDir, "plan.md"), []byte("closed session plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n.state.stopped(id, proto.StopExit)
+	res, err := request(t, n, "session.retire", map[string]any{
+		"session_id": id, "close_terminal": true, "after_exit": true, "stop_cause": proto.StopTaskCompleted,
+	})
+	if err != nil || res["closed"] != true {
+		t.Fatalf("retire after exit = %v, %v; want closed=true", res, err)
+	}
+	if calls := f.trace("pane.close", "tab.close"); len(calls) != 1 || calls[0] != `pane.close {"pane_id":"w1:p1"}` {
+		t.Fatalf("the kept shell must be closed exactly once via closeExited: %v", calls)
+	}
+
+	for _, path := range []string{
+		plansDir,
+		filepath.Join(cwd, ".persona", "plans"),
+		filepath.Join(cwd, ".persona"),
+		settingsPath,
+	} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("after after-exit retire, %q must be cleaned: stat err=%v", path, err)
+		}
 	}
 }
 
