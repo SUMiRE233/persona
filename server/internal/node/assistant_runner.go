@@ -372,7 +372,7 @@ func (n *Node) prepareRunnerProcess(parent context.Context, id string, resources
 		r.cleanup()
 		return nil, err
 	} else if rr != noderunner.ReclaimNone {
-		n.logf("runner conv=%s: reclaimed what an earlier node left (%s)", short(id), r)
+		n.logf("runner conv=%s: reclaimed what an earlier node left (%s)", short(id), rr)
 	}
 	if withGate {
 		socket, closeGate, err := n.runnerGateSocket(id)

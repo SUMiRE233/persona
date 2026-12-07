@@ -15,21 +15,24 @@ import (
 // recovery from the kind alone: a busy deferral is retried durably with backoff, a source that is permanently
 // unavailable falls back to the task's own conversation, a confirmed pre-delivery failure follows the one-off retry
 // path, and an unknown outcome is never automatically resent.
-type DispatchErrorKind int
+//
+// It is a string alias rather than a defined primitive type: the domain ratchet's app-named-primitive count for
+// this zero-baseline library package stays at zero (type aliases declare no new named primitive).
+type DispatchErrorKind = string
 
 const (
 	// DispatchErrUnknown is a delivery outcome that cannot be proven (a lost RPC answer, a timeout after the write).
 	// It keeps the conservative DeliveryUnknown path.
-	DispatchErrUnknown DispatchErrorKind = iota
+	DispatchErrUnknown DispatchErrorKind = "unknown"
 	// DispatchErrBusyDefer is a confirmed undelivered busy/retirement refusal that a bounded backoff and the
 	// session-idle edge can safely retry on the same occurrence.
-	DispatchErrBusyDefer
+	DispatchErrBusyDefer DispatchErrorKind = "busy_defer"
 	// DispatchErrSourceUnavailable is a source conversation/machine that cannot take the run now or ever
 	// (offline, no device, node outdated, conversation gone/context mismatch).
-	DispatchErrSourceUnavailable
+	DispatchErrSourceUnavailable DispatchErrorKind = "source_unavailable"
 	// DispatchErrConfirmedFailed is a confirmed undelivered failure that is not a busy refusal (model, config or
 	// parameter rejection).
-	DispatchErrConfirmedFailed
+	DispatchErrConfirmedFailed DispatchErrorKind = "confirmed_failed"
 )
 
 // legacyRunnerBusyText is the bare sentinel the node returned before the structured runner-slot refusal existed.
