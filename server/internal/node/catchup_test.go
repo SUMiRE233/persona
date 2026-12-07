@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -120,9 +121,18 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 		agents: map[string]host.Agent{}, watches: map[string]*watch{}, state: &stateFile{Sessions: map[string]sessionState{}},
 		// The scripted shell is ready as soon as the fake creates it. Tests of shell readiness opt back into
 		// observation with watchShell (shellsettle_test.go).
-		shellSettled: true, readyPoll: 20 * time.Millisecond}
+		shellSettled: true, readyPoll: 20 * time.Millisecond, logger: log.New(io.Discard, "", 0)}
 	t.Cleanup(n.resumeWait.Wait)
 	t.Cleanup(n.starts.close)
+	// A runner outlives the node that started it (that is how a conversation survives the node's restart), so a
+	// conversation a test leaves running would keep its runner going after the test, writing into home while it is
+	// removed, and after the test binary too. As the end of a connection does for a node with no resident keeper
+	// (reapAssistants), the cache runners close and every conversation stops, and waits, before home goes (it logs
+	// through n.logger, hence the discarding one above). Cleanups the test registers itself run before this one.
+	t.Cleanup(func() {
+		n.cacheWarmPool().close()
+		n.stopAllAssistants()
+	})
 	return n, home
 }
 
