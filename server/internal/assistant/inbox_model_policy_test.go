@@ -76,6 +76,14 @@ func requireInboxRefusal(t *testing.T, res proto.ToolResult, name string) {
 // extension's declared interface, not by a list of send-shaped names, so a future action cannot slip through.
 func TestInboxModelOutboundToolsDenied(t *testing.T) {
 	h, _, _ := handledHub(t)
+	// This test pins the Inbox model outbound policy (the inbox_suggest guidance). The ST4 S2 scene baseline
+	// independently excludes S2 tools (model_probe, launcher_import, …) in ordinary scenes with its own localized
+	// refusal; that behavior is covered in the toolfold/foldadapt/mcpserver suites, so run this policy test on the
+	// explicit-off legacy folding path to keep the two policy layers independent.
+	setSettings(t, h.Service, func(v *Settings) {
+		off := false
+		v.ToolFolding = &off
+	})
 	ext := &policyExtensions{read: map[string]bool{
 		"mail_send": false, "github_comment": false, "github_review": false,
 		"lark_image": false, "lark_agent_reply": false, "example_future_write": false, "computer_run": false,
