@@ -102,7 +102,7 @@
   "mcp_tools.assistant#resource_status": 239,
   "mcp_tools.assistant#rulebook_read": 718,
   "mcp_tools.assistant#save_place": 802,
-  "mcp_tools.assistant#schedule_followup": 3087,
+  "mcp_tools.assistant#schedule_followup": 3407,
   "mcp_tools.assistant#schedule_routine": 3094,
   "mcp_tools.assistant#schedule_run_quiet": 514,
   "mcp_tools.assistant#schedule_state_set": 624,
