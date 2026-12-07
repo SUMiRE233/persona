@@ -65,6 +65,10 @@ func newSecretRig(t *testing.T, st Store) *secretRig {
 		st = r.mem
 	}
 	r.s = withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return st }, Logf: r.logf, Devices: d}))
+	// The secretRig exercises the secret_run S2 business flow (password cards, delivery, redaction). Pin the
+	// explicit-off folding path here so the ST4 S2 scene baseline — covered by the dedicated toolfold/foldadapt/
+	// mcpserver suites — does not preempt the flow under test.
+	setSettings(t, r.s, func(v *Settings) { off := false; v.ToolFolding = &off })
 	r.s.fleetEnded = func(ix proto.Interaction, res *proto.Resolution) {
 		b, _ := json.Marshal(map[string]any{"ix": ix, "resolution": res})
 		r.mu.Lock()
@@ -434,6 +438,7 @@ func TestSecretRunDismissAfterTheDeadlineIsExpired(t *testing.T) {
 	f.devices = []Device{{ID: "server", Name: "Server", Online: true}, {ID: "mac", Name: "Mac mini", Online: true}}
 	f.answerNode(proto.MethodSecretRun, func(string, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil })
 	s := newTestService(t, f) // no fleet: the card waits for an answer through Action only
+	setSettings(t, s, func(v *Settings) { off := false; v.ToolFolding = &off })
 	done := make(chan proto.ToolResult, 1)
 	go func() {
 		done <- s.Tool(context.Background(), ToolCall{Name: "secret_run", MachineID: "server", SessionID: "s1", Arguments: json.RawMessage(secretArgs)})

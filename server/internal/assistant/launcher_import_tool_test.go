@@ -49,6 +49,9 @@ func launcherImportToolService(t *testing.T, aliases []models.ZshrcAlias, discov
 		return aliases, discoverErr
 	}
 	t.Cleanup(func() { models.ZshrcAliases = old })
+	// launcher_import is an S2 tool; this fixture tests the import/commit/redaction flow, so pin the explicit-off
+	// folding path (the ST4 S2 baseline is covered by its own subpackage suites).
+	setSettings(t, s, func(v *Settings) { off := false; v.ToolFolding = &off })
 	return s
 }
 

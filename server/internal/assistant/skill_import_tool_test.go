@@ -57,7 +57,11 @@ func mcpSkillFixture(t *testing.T) (*Service, []byte, string) {
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return newTestService(t, f), b.Bytes(), filepath.Join(root, "skills", "example-skill")
+	s := newTestService(t, f)
+	// skill_import is an S2 tool; these tests exercise the import protocol/redaction flow, so pin the explicit-off
+	// folding path (the ST4 S2 baseline is covered by its own subpackage suites).
+	setSettings(t, s, func(v *Settings) { off := false; v.ToolFolding = &off })
+	return s, b.Bytes(), filepath.Join(root, "skills", "example-skill")
 }
 
 func skillToolResult(t *testing.T, s *Service, in skillImportInput) skillImportOutput {
