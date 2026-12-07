@@ -22,6 +22,7 @@ import { canonicalMcpToolName, stripToolResultTimestampHeaders, type ChatLine } 
 import type { Item } from "./types";
 import { upsertTaskCards, type TaskCardMetadata } from "./task-cards";
 import { timeNs } from "./times";
+import { when } from "./format";
 import { MountReferences } from "./mount-references";
 
 export type TaskWorkspace = "new" | "none" | { existing: string } | { new: { branch?: string } };
@@ -186,29 +187,12 @@ export function failedKey(x: BriefFailed): string {
   return "assistant-brief.failed_task";
 }
 
-/** "did not start · 03:12 — rpc: connection closed": how it ended, when, and why when the hub said. */
+/** "did not start · 3 hours ago — rpc: connection closed": how it ended, when by the one time rule (D12), and why when
+ *  the hub said. The Today card's and a brief's failed rows. */
 export function failedLine(x: BriefFailed): string {
-  const how = t(failedKey(x), { time: formatDate(x.at, { hour: "2-digit", minute: "2-digit" }) });
+  const how = t(failedKey(x), { time: when(x.at) });
   const why = x.why?.trim();
   return why ? `${how} — ${why}` : how;
-}
-
-/** The titles the "Today" card's row lists when several did not go through. */
-const TODAY_FAILED_LISTED = 3;
-
-/** The "Today" card's row for what did not go through overnight (#4124): one by its title, how it ended and why; several by
- *  how many (failed_total, past the hub's newest 8) and the first titles. `first` is the newest, what its button opens.
- *  Undefined when nothing did, or from a hub before it: the card stays as it was. */
-export function todayFailedRow(body: TodayBody): { title: string; detail: string; first: BriefFailed } | undefined {
-  const failed = body.failed ?? [];
-  const first = failed[0];
-  if (!first) return undefined;
-  const count = Math.max(body.failed_total ?? failed.length, failed.length);
-  if (count === 1) return { title: t("assistant-tasks.today_failed_single", { title: first.title }), detail: failedLine(first), first };
-  const shown = failed.slice(0, TODAY_FAILED_LISTED);
-  const titles = shown.map((x) => x.title).join(t("assistant-tasks.list_separator"));
-  const more = count - shown.length;
-  return { title: t("assistant-tasks.today_failed_n", { count }), detail: more > 0 ? `${titles} · ${t("assistant-tasks.more_asks", { count: more })}` : titles, first };
 }
 
 export interface BriefContribution {

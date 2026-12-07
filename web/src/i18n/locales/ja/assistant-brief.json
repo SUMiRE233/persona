@@ -1,12 +1,7 @@
 {
   "title": "ブリーフィング",
-  "waiting_head": "あなた待ち（{n}）",
   "waiting_unknown": "再起動直後のため、あなた待ちのカードをまだ読み込めていません。エージェントのタブで確認してください。",
-  "none": "ありません。",
   "past_head": "過去{hours}時間：完了 {done} 件・未達 {failed} 件",
-  "accept_head": "確認待ち（{n}）",
-  "later_head": "後で答えてよいもの（{n}）",
-  "progress_head": "進行中（{n}）",
   "waited": "{wait}待ち",
   "nudged": "催促済み",
   "open": "開く",
@@ -45,5 +40,9 @@
   "setup_head": "おすすめの設定",
   "setup_intro": "Persona 自身の過去 7 日間の記録から計算しました（期間を明記している項目を除く）。何も変更していません。以下はどれも、あなたが自分で変更するまで今のままです。",
   "setup_open": "設定を開く",
-  "supervision_deferred": "ブリーフィングに回した進捗確認"
+  "supervision_deferred": "ブリーフィングに回した進捗確認",
+  "sec_waiting": "要対応",
+  "sec_accept": "確認待ち",
+  "sec_later": "後でよいもの",
+  "sec_progress": "進行中"
 }

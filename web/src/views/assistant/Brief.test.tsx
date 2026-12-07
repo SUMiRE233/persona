@@ -134,7 +134,7 @@ describe("a brief item", () => {
   it("draws the sections: what waits, the last hours (failed first), what is to be verified", () => {
     draw(item());
     const text = host.textContent ?? "";
-    for (const want of ["早报", "需要你（1）", "先发预发还是直接上线？", "已等待 1 小时 20 分", "已催促", "过去 12 小时：已完成 4 · 未成功 2", "修登录崩溃", "未能启动", "machine offline", "巡检", "已跳过", "整理周报", "待验收（1）", "改设置页", "设置页多了一个开关"]) {
+    for (const want of ["早报", "需要你· 1", "先发预发还是直接上线？", "已等待 1 小时 20 分", "已催促", "过去 12 小时：已完成 4 · 未成功 2", "修登录崩溃", "未能启动", "machine offline", "巡检", "已跳过", "整理周报", "待验收· 1", "改设置页", "设置页多了一个开关"]) {
       expect(text, want).toContain(want);
     }
     expect(text.indexOf("修登录崩溃")).toBeLessThan(text.indexOf("整理周报"));
@@ -158,8 +158,8 @@ describe("a brief item", () => {
   it("draws what is in progress last, with its stage bar and how many more there are", () => {
     draw(item(body({ progress: [{ id: "todo_w1", title: "重构设置页", stage: "develop" }, { id: "todo_w2", title: "整理文档" }], progress_total: 3 })));
     const text = host.textContent ?? "";
-    expect(text).toContain("进行中（3）");
-    expect(text.indexOf("待验收（1）")).toBeLessThan(text.indexOf("进行中（3）"));
+    expect(text).toContain("进行中· 3");
+    expect(text.indexOf("待验收· 1")).toBeLessThan(text.indexOf("进行中· 3"));
     expect(rows("progress")).toHaveLength(2);
     expect(rows("progress")[0].querySelector("ol[aria-label]")).not.toBeNull(); // the stage bar
     expect(rows("progress")[1].querySelector("ol[aria-label]")).toBeNull(); // no stage known: no bar
@@ -170,22 +170,22 @@ describe("a brief item", () => {
 
   it("says so when nothing is there, and does not say that nothing waits when the cards were not read", () => {
     draw(item(body({ waiting: [], failed: [], failed_total: 0, done: [], done_total: 0, accept: [] })));
-    expect(host.textContent).toContain("需要你（0）");
+    expect(host.textContent).toContain("需要你· 0");
     expect(host.querySelectorAll("[data-brief-section]")).toHaveLength(3);
     expect(host.textContent).not.toContain("还有");
     draw(item(body({ waiting: [], waiting_unknown: true })));
     expect(host.textContent).toContain("暂未读取待你处理的卡片");
-    expect(host.textContent).not.toContain("需要你（0）");
+    expect(host.textContent).not.toContain("需要你· 0");
   });
 
   it("draws the questions that can wait after what is to be verified and before what is in progress, with how many more", () => {
     draw(item(body({ later: askedLater(), later_total: 3, progress: [{ id: "todo_w1", title: "重构设置页" }], progress_total: 1 })));
     const text = host.textContent ?? "";
-    for (const want of ["可稍后处理（3）", "新接口用 snake_case 还是 camelCase？", "已等待 26 小时", "来自 Agent「网络层」", "图标要不要换？", "还有 1 项"]) {
+    for (const want of ["可稍后处理· 3", "新接口用 snake_case 还是 camelCase？", "已等待 26 小时", "来自 Agent「网络层」", "图标要不要换？", "还有 1 项"]) {
       expect(text, want).toContain(want);
     }
-    expect(text.indexOf("待验收（1）")).toBeLessThan(text.indexOf("可稍后处理（3）"));
-    expect(text.indexOf("可稍后处理（3）")).toBeLessThan(text.indexOf("进行中（1）"));
+    expect(text.indexOf("待验收· 1")).toBeLessThan(text.indexOf("可稍后处理· 3"));
+    expect(text.indexOf("可稍后处理· 3")).toBeLessThan(text.indexOf("进行中· 1"));
     expect(text).not.toContain("还有 1 项，前往任务页查看"); // the queue's rest is not on the Tasks page
     expect(rows("later")).toHaveLength(2);
     expect(host.querySelector<HTMLAnchorElement>("a[href='https://hub.example/s/box/ag7']")).not.toBeNull(); // the Agent's chat
