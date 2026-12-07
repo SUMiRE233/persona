@@ -864,8 +864,6 @@ func newFleetTest(t *testing.T, modulesOff ...string) *fleetTest {
 	d.add("mac", "Mac")
 	st := newFleetMem()
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d, ModulesOff: modulesOff})
-	// Historical root loading tests pin the explicit-off legacy marks; the ST4 default-on/S2 matrix lives in subpackages.
-	setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) })
 	return &fleetTest{t: t, s: s, d: d, f: f, st: st}
 }
 

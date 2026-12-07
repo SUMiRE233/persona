@@ -147,6 +147,8 @@ func TestLoadAllToolsReachesRunningConversations(t *testing.T) {
 	ft := newFleetTest(t)
 	ft.f.hello.Assistant.MachineID = "mac"
 	s := ft.s
+	// This test pins the pre-ST4 legacy DeferLoading marks byte-for-byte; run it on the explicit-off path.
+	setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) })
 	ctx := context.Background()
 	// poll is one call of the watch as personad mcp makes it: how many tools are listed and how many of them deferred,
 	// and the revision to watch from next; listed is 0 when the call ran out of time unchanged.
@@ -220,6 +222,7 @@ func TestToolLoadingUsesTheConversationRole(t *testing.T) {
 	setSettings(t, s, func(v *Settings) {
 		v.Main = "main0001"
 		v.Leaders = []string{"lead0001", "main0001"} // main is still main even if present here
+		v.ToolFolding = ptr(false)                   // this test asserts the legacy leader/core marks
 	})
 	wantLeader := []string{"agent_transfer", "leader_progress", "todo_create", "ask_escalate", "direction_name"}
 	if !slices.Equal(toolfold.LegacyLeaderCoreTools, wantLeader) {

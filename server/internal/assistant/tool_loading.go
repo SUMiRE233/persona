@@ -59,20 +59,6 @@ func (s *Service) ToolFoldingSensitiveMode(ctx context.Context) string {
 	return toolfold.SensitiveModeOrDefault(s.settings(ctx).ToolFoldingSensitive)
 }
 
-// sensitivityDecl is the ST4 manifest sensitivity callback (built-in exact table is composed inside toolfold).
-func (s *Service) sensitivityDecl() func(string) toolfold.Sensitivity {
-	return foldadapt.SensitivityCallback(s.ext)
-}
-
-// applySensitiveBaseline applies the ST4 S2 scene filter at the shared list chokepoint; it is a no-op when tool
-// folding is explicitly off (the byte-identical rollback). The call gate mirrors the same decision by original name.
-func (s *Service) applySensitiveBaseline(ctx context.Context, machine, session string, assistant bool, tools []proto.Tool, allowlist []string) []proto.Tool {
-	if !s.ToolFoldingOn(ctx) {
-		return tools
-	}
-	return foldadapt.FilterBaseline(tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.sensitivityDecl(), allowlist)
-}
-
 func (s *Service) saveToolSetting(ctx context.Context, mutate func(*Settings) error) error {
 	if s.store() == nil {
 		return errors.New("no database on this hub")

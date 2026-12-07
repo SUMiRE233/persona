@@ -51,6 +51,16 @@ func S2RefusalKey(foldingOn bool, scene toolfold.Scene, mode, name string, ext a
 	return ""
 }
 
+// FilterBaselineIfFolding applies FilterBaseline only when the master folding switch is on; with it off the list is
+// returned unchanged (the byte-identical legacy rollback path). It keeps the root assistant package's list chokepoint
+// to a single call while the policy and proto edge live in this subpackage.
+func FilterBaselineIfFolding(foldingOn bool, tools []proto.Tool, scene toolfold.Scene, mode string, ext any, allowlist []string) []proto.Tool {
+	if !foldingOn {
+		return tools
+	}
+	return FilterBaseline(tools, scene, mode, SensitivityCallback(ext), allowlist)
+}
+
 // FilterBaseline returns the tools that survive the ST4 S2 scene baseline. It never mutates the input slice or its
 // tools (the node's/list's slice may be shared and is copied by the caller's marking step afterwards). Tool names
 // are the hub's canonical names at this chokepoint; the owner visibility allowlist is already canonicalized.

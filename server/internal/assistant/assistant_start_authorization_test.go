@@ -29,7 +29,10 @@ func (h *startingPrivacyHub) DeviceCall(ctx context.Context, p DeviceCall) (json
 func assertStartingAssistantTools(t *testing.T, s *Service, machine, session string, allowed bool) {
 	t.Helper()
 	names := privacyTools(t, s, machine, session, true)
-	for _, name := range []string{"kb_search", "lark_chats", "computer_run"} {
+	// Probes are assistant-only tools that disappear when assistant discovery falls back to the agent set.
+	// Use a non-S2 built-in (agents_list) so the ST4 Ordinary-scene S2 baseline does not remove the probe;
+	// computer_run is an S2 tool and is intentionally excluded in that scene.
+	for _, name := range []string{"kb_search", "lark_chats", "agents_list"} {
 		if slices.Contains(names, name) != allowed {
 			t.Fatalf("%s/%s: %s allowed=%v, tools=%v", machine, session, name, allowed, names)
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -246,7 +247,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			tools = s.asideTools(tools) // a side chat's read-only tools (aside_policy.go)
 		}
 		// ST4 S2 scene baseline (#23568); the call gate mirrors it in toolVisibilityRefusal.
-		tools = s.applySensitiveBaseline(ctx, machine, session, assistant, tools, visibility.Allowlist)
+		tools = foldadapt.FilterBaselineIfFolding(s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
 		return tools, nil
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect

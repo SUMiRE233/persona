@@ -245,9 +245,8 @@ func (s *Service) toolVisibilityRole(ctx context.Context, machine, session strin
 	return assistantwire.ToolRoleOrdinary, true
 }
 
-// toolVisibilityRefusal is the shared list/call gate: the owner visibility policy first, then the ST4 S2 scene
-// baseline (#23568) while folding is on (explicit tool_folding=off skips it for the byte-identical rollback). An
-// explicit allowlist grant overrides the scene default; the denial uses the localized sensitive_refused copy.
+// toolVisibilityRefusal is the shared list/call gate: owner visibility policy first, then the ST4 S2 scene
+// baseline (#23568, skipped when tool_folding is explicitly off); an allowlist grant overrides the scene default.
 func (s *Service) toolVisibilityRefusal(ctx context.Context, machine, session, name string, assistant bool) error {
 	name = compat.MCPToolIdentity(name)
 	decision := s.toolVisibilityDecision(ctx, machine, session, false)
