@@ -484,7 +484,9 @@ export function createOpencodeHost(deps, options = {}) {
   }
 
   async function listHistory(params) {
-    const rows = []
+    // The accumulator is named `out`: this host's read-only query helper is itself called rows(sql, ...), and a
+    // local `rows` would shadow it and make the catalog query call an array (wave-2 gate caught this).
+    const out = []
     const seenIds = new Set()
     let complete = true
     try {
@@ -495,13 +497,13 @@ export function createOpencodeHost(deps, options = {}) {
       for (const r of catalog) {
         if (!r?.id || seenIds.has(r.id)) continue
         seenIds.add(r.id)
-        rows.push(historyRowFromRoot(r))
+        out.push(historyRowFromRoot(r))
       }
       // Newly started sessions not yet flushed into opencode.db are history-visible too.
       for (const [id, c] of createdSessions) {
         if (seenIds.has(id)) continue
         seenIds.add(id)
-        rows.push(historyRowFromRoot({
+        out.push(historyRowFromRoot({
           id, title: c.title || null, directory: c.directory, model: c.model ? JSON.stringify({ id: c.model }) : null,
           time_created: c.time_updated, time_updated: c.time_updated, time_archived: null,
         }))
@@ -512,10 +514,10 @@ export function createOpencodeHost(deps, options = {}) {
       for (const r of listCache.rows) {
         if (!r?.id || seenIds.has(r.id)) continue
         seenIds.add(r.id)
-        rows.push(historyRowFromRoot(r))
+        out.push(historyRowFromRoot(r))
       }
     }
-    return rt.history(rows, params, { complete })
+    return rt.history(out, params, { complete })
   }
 
   // ---- the conversation ----

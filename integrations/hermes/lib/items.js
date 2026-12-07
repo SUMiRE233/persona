@@ -43,14 +43,13 @@ export function addItem(state, item) {
   // An explicit item.ts (a real event time or a copied item) wins. A replay state carries
   // fallbackTs, the session's persisted catalog time, so historical items keep a stable real
   // timestamp instead of being stamped with the replay's read time. A live state has no
-  // fallback and the observation moment is the honest default.
-  const explicit = eventTs(item?.ts)
+  // fallback and the observation moment is the honest default. The spread below may carry a
+  // raw RFC 3339 string without fractional seconds, so canonicalize the final stamp.
   const fallback = Number.isFinite(state?.fallbackTs)
     ? new Date(state.fallbackTs).toISOString()
     : new Date().toISOString()
-  const value = { id: `${seq}#0`, seq, ts: explicit ?? fallback, ...item }
-  // A non-parseable item.ts spread over the computed default must not leave an invalid stamp.
-  if (!eventTs(value.ts)) value.ts = explicit ?? fallback
+  const value = { ...item, id: `${seq}#0`, seq }
+  value.ts = eventTs(value.ts) ?? fallback
   state.items.push(value)
   if (item.role === 'user' && item.kind === 'text') state.lastText = snippet(item.text)
   if (item.role === 'assistant' && item.kind === 'text') state.lastText = snippet(item.text)
