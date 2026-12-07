@@ -238,7 +238,7 @@ enum AgentSort: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .state: String(localized: "By Status [Chats View 8464f8]")
+        case .state: String(localized: "Priority [Agents Sort]")
         case .updated: String(localized: "Recently Updated")
         case .structural: String(localized: "Fixed Order")
         }
@@ -251,7 +251,7 @@ enum AgentSort: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The hub's word for it (`sort` of `/api/v1/agents/display-settings`): By Status is the hub's `priority`.
+    /// The hub's word for it (`sort` of `/api/v1/agents/display-settings`): Priority is the hub's `priority`.
     var hubWord: String {
         switch self {
         case .state: "priority"
@@ -4832,14 +4832,14 @@ private struct FoldSpoken: ViewModifier {
     }
 }
 
+/// A fold header's chevron in the agents list: the shared one (`DisclosureChevron`, 3.10.1: right while folded, down
+/// open) in the list's heavy label weight and tertiary color.
 struct FoldChevron: View {
     var folded: Bool
     var body: some View {
-        ThemedIcon(Theme.Icon.expand)
+        DisclosureChevron(open: !folded)
             .font(Theme.Font.labelHeavy)
             .foregroundStyle(.tertiary)
-            .rotationEffect(.degrees(folded ? -90 : 0))
-            .animation(Theme.Motion.standard, value: folded)
     }
 }
 
@@ -5138,7 +5138,7 @@ nonisolated struct SlotRow: View, Equatable {
                 TaskRow(TaskItem(id: session.key.sessionID, title: rowTitle,
                                  subtitle: rowPreview, footnote: meta,
                                  status: .pending(step: 0)),
-                        shape: taskShape(), isOpen: session.leadWorkflow != nil || sideUnread != nil,
+                        shape: taskShape(), isOpen: session.leadWorkflow != nil || sideUnread != nil || session.workingRowStalledSince != nil,
                         accessory: surface == .none || Self.endsInTime ? .none : .disclosure, titleLines: 2, subtitleLines: 1) {
                     // The badge's column is 24 pt: only the badge goes there (#3004); the source tag is under the time (#3043).
                     if dot { AgentStateBadge(state: session.state, waiting: session.waitsInBackground, justFinished: session.showsJustFinished(muted: muted)).padding(.leading, indented ? Theme.Space.l : 0) }
@@ -5168,6 +5168,7 @@ nonisolated struct SlotRow: View, Equatable {
                     if let sideUnread { SideUnreadLine(parent: session.key, summary: sideUnread) }
                     if !session.runningWorkflows.isEmpty { WorkflowLine(runs: session.runningWorkflows) }
                     RunningChildrenCaption(session: session)
+                    backgroundStallHint
                 }
                 // The badge's column holds the state alone (#3004): the agent's mark leads the title (#6390), with
                 // ultracode's mark after it while that is on (#1307; the library's row has no slot after the title).
@@ -5211,6 +5212,7 @@ nonisolated struct SlotRow: View, Equatable {
                             // A workflow running in the background (#2935): its name, phase and progress.
                             if !session.runningWorkflows.isEmpty { WorkflowLine(runs: session.runningWorkflows) }
                             RunningChildrenCaption(session: session)
+                            backgroundStallHint
                             HStack(spacing: Theme.Space.xs) {
                                 if highlightPinned {
                                     ThemedIcon(Theme.Icon.pinned)
@@ -5249,6 +5251,12 @@ nonisolated struct SlotRow: View, Equatable {
             }
         }
         .opacity(muted ? 0.8 : 1) // quieter than live agents, never fainter than the idle spaces below
+    }
+
+    @MainActor @ViewBuilder var backgroundStallHint: some View {
+        if let since = session.workingRowStalledSince {
+            BackgroundStallLine(since: since, warning: false)
+        }
     }
 
     /// Claude Code's ultracode is on (#1307): its mark beside the title; not on an offline row.
@@ -5468,11 +5476,13 @@ nonisolated struct CompactSlotRow: View, Equatable {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("CompactSlotRow")
         #endif
+        let stalledSince = session.workingRowStalledSince
         Group {
-            if let sideUnread {
+            if sideUnread != nil || stalledSince != nil {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     mainLine
-                    SideUnreadLine(parent: session.key, summary: sideUnread)
+                    if let sideUnread { SideUnreadLine(parent: session.key, summary: sideUnread) }
+                    if let stalledSince { BackgroundStallLine(since: stalledSince, warning: false) }
                 }
             } else {
                 mainLine
@@ -6395,6 +6405,26 @@ struct AgentsTopBar: View, Equatable {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("agents-top-bar")
             .modifier(ShellBarAtRest(page: 1)) // ShellMovingBar stands in while the strip slides
+        } else if shell.tabBar {
+            // The Tab Bar layout (#24480): no switch, the places are along the foot. ⋯ and New Session stay.
+            HStack(alignment: .top, spacing: Theme.Space.s) {
+                ShellPersonaButton(id: "work-sidebar-button") { shell.drawer.open() }
+                Spacer(minLength: 0)
+                Menu { AgentsListMenu(actions: menuActions, inline: true) } label: {
+                    ShellCircleLabel(symbol: Theme.Icon.more)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "agents.options", defaultValue: "Display", comment: "The Agents list's options on the tab bar layout: grouping, what it shows, the computers"))
+                .accessibilityIdentifier("agents-options")
+                ShellCircleButton(symbol: Theme.Icon.compose, label: String(localized: "New Session [Chats View 58e21b]"), id: "agents-new", action: newSession)
+            }
+            .padding(.horizontal, Theme.Space.l)
+            .padding(.top, Theme.Space.xxs)
+            .shellTopBarScaled()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("agents-top-bar")
+            .modifier(ShellBarAtRest(page: 1))
         } else {
             row($model.selectedTab)
         }

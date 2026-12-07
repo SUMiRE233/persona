@@ -108,6 +108,7 @@ export interface InboxTodoForward {
 export type TaskLinkState = "suggested" | "confirmed";
 export type TaskLinkSourceKind = "manual" | "url" | "judge" | "forward" | "handoff" | "plan" | "binding";
 export type TaskLinkConfidence = "high" | "medium" | "low";
+export type TaskProgressState = "working" | "waiting_on_you" | "done_for_review" | "stuck";
 
 export interface InboxLinkedTask {
   id: TaskID;
@@ -120,6 +121,15 @@ export interface InboxLinkedTask {
   link_state?: TaskLinkState | (string & {});
   source_kind?: TaskLinkSourceKind | (string & {});
   confidence?: TaskLinkConfidence | (string & {});
+  /** Read-time task progress projection (absent on older hubs). */
+  progress_state?: TaskProgressState | (string & {});
+  progress_summary?: string;
+  progress_on?: string;
+  progress_at?: string;
+  leader_name?: string;
+  leader_machine_id?: string;
+  leader_session_id?: string;
+  status_line?: string;
 }
 
 export interface InboxLinkedPersonalTodo {
@@ -128,10 +138,14 @@ export interface InboxLinkedPersonalTodo {
   done: boolean;
 }
 
+export type InboxFollowTargetKind = "counterparty" | "task" | "external_entity";
+
 export interface InboxExternalEntity {
   ref: ExternalRef;
   kind: string;
   label: string;
+  name?: string;
+  detail?: string;
   default_bind: boolean;
   delivery_route: "agent_if_live" | "supervisor_first";
 }
@@ -212,7 +226,14 @@ export interface InboxItem extends InboxItemOffers {
   /** The section of an open item; absent: by `tier` as before. */
   status?: InboxStatus;
   /** What or whom it waits on, the next step, and when to look again. */
-  follow?: { who?: string; next?: string; check_at?: string };
+  follow?: {
+    who?: string;
+    next?: string;
+    check_at?: string;
+    target_kind?: InboxFollowTargetKind | (string & {});
+    task_id?: string;
+    external_ref?: string;
+  };
   /** The manager's state key; apps translate it with the shared table in spec/fixtures/inbox/now.json. */
   now?: string;
   /** Urgent: stays in "Needs you" while the AI prepares a suggestion. */
@@ -282,6 +303,8 @@ export interface InboxConnector {
   label?: string;
   /** The thread on the web. */
   url?: string;
+  /** Observed external thread lifecycle (e.g. GitHub PR "open" | "closed" | "merged"), independent of Inbox filing. */
+  thread_state?: "open" | "closed" | "merged" | (string & {});
   /** A link the system opens instead (sms:…, tg://…): where the user answers it. */
   open_url?: string;
   /** Where a reply goes and who sees it. */
@@ -1567,7 +1590,7 @@ export async function suggestionAct(item: InboxItem, action: SuggestionAction, t
       toast(t("lib-inbox-events.handoff_unavailable"), "error");
     } else {
       if (confirmation) {
-        if (r.delivered === "none" && (r.code === "invalid_sender_selection" || r.code === "outbound_sender_changed")) {
+        if (r.delivered === "none") {
           if (r.item) reconcileSuggestionItem(current, r.item);
         } else {
           set({ uncertainReplies: { ...state.uncertainReplies, [uncertainKey]: {
@@ -1575,6 +1598,8 @@ export async function suggestionAct(item: InboxItem, action: SuggestionAction, t
           } } });
           if (!r.item || !reconcileSuggestionItem(current, r.item)) await readSuggestionItem(current);
         }
+      } else if (r.item) {
+        reconcileSuggestionItem(current, r.item);
       }
       if (r.code === "inbox_item_done") void reloadInbox();
       onError?.(r.code);

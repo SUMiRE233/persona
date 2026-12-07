@@ -17,6 +17,7 @@
   "seconds_other": "{count}秒",
   "not_back": "インストールしましたが、{wait}以内にハブに再接続できませんでした",
   "not_back_why": "インストールしましたが、{wait}以内にハブに再接続できませんでした：{why}",
+  "put_back_prev": "インストールしましたが、{wait}以内にハブに再接続できなかったため、以前のバージョンに戻しました",
   "still_old": "インストールしましたが、このコンピューターはまだ{version}で動作しています。personadを再起動してください",
   "not_restarted": "インストールしましたが、このコンピューターで動作中の node プロセスは置き換わりませんでした（{version} のまま）。personad を再起動してください",
   "save_progress_failed": "更新の進捗を保存できませんでした：{err}",
@@ -47,5 +48,8 @@
   "node_recovery_pending": "前回の更新がまだ安全に復旧していません：{err}",
   "node_unwritable": "常駐ノードの実行ファイルのディレクトリに書き込めません",
   "node_mac_app_bundle": "常駐ノードは macOS の .app バンドル内で実行されているため、単一のバイナリをそのまま置き換えることはできません。Persona Link.app バンドル全体を更新または再インストールしてください",
-  "node_busy": "node_update_busy: エージェントがまだ作業中か操作を待っています。後で再試行してください"
+  "node_busy": "node_update_busy: エージェントがまだ作業中か操作を待っています。後で再試行してください",
+  "auto_failed_title": "コンピューターを自動更新できませんでした",
+  "auto_failed_body": "「{machine}」を{from}から{target}に更新できませんでした。開いて原因を確認し、もう一度お試しください",
+  "auto_failed_body_to": "「{machine}」を{target}に更新できませんでした。開いて原因を確認し、もう一度お試しください"
 }
