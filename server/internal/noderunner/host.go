@@ -144,9 +144,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	h.child = exec.Command(o.command[0], o.command[1:]...)
 	// The child starts as a node starts its own: on Unix a session and process group of its own (no controlling
-	// terminal to stop it, StopGroup reaches all it starts). A runner has no console (osproc.RunnerCommand), so on
-	// Windows the child gets a console without a window of its own: a plain new console would open a Windows Terminal
-	// window for every hosted child (#24417).
+	// terminal to stop it; stopChild signals every group of the session, so it reaches all the child starts). A runner
+	// has no console (osproc.RunnerCommand), so on Windows the child gets a console without a window of its own: a plain
+	// new console would open a Windows Terminal window for every hosted child (#24417).
 	h.child.SysProcAttr = osproc.HostedChildAttr()
 	h.child.Env, h.child.Dir = o.environment, o.cwd
 	applyCommandLine(h.child, o.commandLine)

@@ -23,7 +23,7 @@ func HiddenGroupAttr() *syscall.SysProcAttr { return GroupAttr() }
 
 // HostedChildAttr is how a runner starts the conversation it hosts: SessionGroupAttr, the session and process group of
 // its own a node gives the children it starts itself, so a hosted conversation is a session leader whichever process
-// starts it and StopGroup reaches everything it starts.
+// starts it and StopSession reaches everything it starts (StopGroup misses what a shell starts in a group of its own).
 func HostedChildAttr() *syscall.SysProcAttr { return SessionGroupAttr() }
 
 // DetachedAttr starts a child in its own session, so it outlives this process.
