@@ -298,10 +298,8 @@
   "inbox_forward_summary_failed_other": "{count} failed",
   "inbox_forward_open_message": "Original message",
   "inbox_forward_open_link": "View link",
-  "today_sec_needs": "Needs you",
   "today_sec_past": "Since last night",
   "today_sec_today": "Today",
   "today_sec_messages": "Messages",
-  "today_review_detail": "Waiting for your check",
-  "today_working_open": "Show what is in progress"
+  "today_review_detail": "Waiting for your check"
 }

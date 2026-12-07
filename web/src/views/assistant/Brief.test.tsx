@@ -192,7 +192,8 @@ describe("a brief item", () => {
   });
 
   describe("Open on a waiting or later row that names its chat (#12055)", () => {
-    const open = (title: string) => host.querySelector<HTMLButtonElement>(`button[title="${t("assistant-brief.open_row", { title })}"]`)!;
+    // the whole row opens its chat (S16: the Assistant's task row, no Open button of its own)
+    const open = (title: string) => [...host.querySelectorAll<HTMLButtonElement>("button[data-digest-row]")].find((row) => row.textContent?.includes(title))!;
     const waiting = { id: "ix1", title: "先发预发还是直接上线？", link: "https://hub.example/s/box/ag1", waited_s: 60, machine_id: "box", session_id: "ag1" };
     const later = { id: "lt_1", title: "图标要不要换？", link: "https://hub.example/s/box/ag7", waited_s: 60, machine_id: "box", session_id: "ag7" };
     afterEach(() => {
@@ -250,6 +251,19 @@ describe("a brief item", () => {
     expect(host.querySelectorAll("[data-brief-marked=marked]")).toHaveLength(1);
     expect(host.querySelector("[data-brief-marked=marked]")?.textContent).toBe("已标记为已处理");
     expect([...host.querySelectorAll("button")].filter((b) => b.textContent === "已处理")).toHaveLength(1); // the other one is still there
+  });
+
+  // a row that names its chat opens it as a whole; Handled is the row's end control, as the trays' × (S16, one thing at the end)
+  it("Handled takes a question that names its chat off the list from the row's end", async () => {
+    const named = { id: "lt_9", title: "图标要不要换？", waited_s: 3600, machine_id: "box", session_id: "ag7" };
+    draw(item(body({ later: [named], later_total: 1 })));
+    const end = host.querySelector<HTMLButtonElement>('[data-digest-remove="later"]')!;
+    expect(end.getAttribute("aria-label")).toBe(t("assistant-brief.later_done_row", { title: named.title }));
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "已处理")).toBe(false);
+    await act(async () => end.click());
+    expect(api).toHaveBeenCalledWith("/later/lt_9/handled", { method: "POST" });
+    expect(host.querySelector("[data-brief-marked=marked]")?.textContent).toBe("已标记为已处理");
+    expect(host.querySelector('[data-digest-remove="later"]')).toBeNull();
   });
 
   it("a question that is gone (409) says it was handled; another failure keeps the button for a retry", async () => {

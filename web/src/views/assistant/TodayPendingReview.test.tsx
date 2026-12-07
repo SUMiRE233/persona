@@ -56,14 +56,14 @@ describe("Today tasks awaiting review", () => {
     expect(host.textContent).not.toContain(t("assistant-tasks.today_empty"));
     let r = row("review", first.title)!;
     expect(r.textContent).toContain(detail);
-    act(() => r.querySelector("button")!.click());
+    act(() => r.click());
     expect(getPanel()).toEqual({ kind: "task", todo: first.id });
 
     closePanel();
     draw({ pending_review: [second, first] });
     expect(host.querySelectorAll('[data-digest-row="review"]')).toHaveLength(2);
     r = row("review", second.title)!;
-    act(() => r.querySelector("button")!.click());
+    act(() => r.click());
     expect(getPanel()).toEqual({ kind: "task", todo: second.id });
   });
 
@@ -84,13 +84,13 @@ describe("Today tasks awaiting review", () => {
     expect(row("waiting", "Choose a format")).toBeDefined();
     expect(row("review", "Update settings")).toBeDefined();
     expect(row("working")?.textContent).toContain("1 个任务进行中");
-    // no resident 查看 button: the whole row opens (S16)
+    // no resident 查看 button: the whole row opens (S16), the row itself a button
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "查看")).toBe(false);
-    act(() => row("done")!.querySelector("button")!.click());
+    act(() => row("done")!.click());
     expect(getPanel()).toEqual({ kind: "task", todo: "done" });
-    act(() => row("waiting")!.querySelector("button")!.click());
+    act(() => row("waiting")!.click());
     expect(getPanel()).toEqual({ kind: "task", todo: "waiting" });
-    act(() => row("review")!.querySelector("button")!.click());
+    act(() => row("review")!.click());
     expect(getPanel()).toEqual({ kind: "task", todo: first.id });
   });
 });

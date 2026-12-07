@@ -279,10 +279,8 @@
   "inbox_forward_summary_failed_other": "{count} 条转发失败",
   "inbox_forward_open_message": "查看原消息",
   "inbox_forward_open_link": "查看链接",
-  "today_sec_needs": "需要你",
   "today_sec_past": "昨晚以来",
   "today_sec_today": "今天",
   "today_sec_messages": "消息",
-  "today_review_detail": "等你验收",
-  "today_working_open": "看看在进行中的任务"
+  "today_review_detail": "等你验收"
 }

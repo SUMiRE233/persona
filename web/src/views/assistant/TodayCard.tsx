@@ -6,6 +6,7 @@ import { Button } from "../../ui/atoms";
 import { formatDate, t } from "../../i18n";
 import { requestRunningTray } from "../../lib/direct-waiting";
 import { DigestHead, DigestRow, DigestSection } from "./Digest";
+import { stateName } from "../../lib/state-labels";
 
 type TodayCardViewProps = {
   body: TodayBody;
@@ -53,7 +54,7 @@ export function TodayCardView({ body, conversation, waitingAsks }: TodayCardView
       <DigestHead title={t("assistant-tasks.today_title")} />
       {nothing && <div className="text-meta text-ink-2">{t("assistant-tasks.today_empty")}</div>}
       {needs > 0 && (
-        <DigestSection title={t("assistant-tasks.today_sec_needs")} count={needs} testId="needs">
+        <DigestSection title={stateName("needs_you")} count={needs} testId="needs">
           {needRows.slice(0, SECTION_ROWS)}
           {more(needRows.length - SECTION_ROWS)}
         </DigestSection>
@@ -68,7 +69,7 @@ export function TodayCardView({ body, conversation, waitingAsks }: TodayCardView
         <DigestSection title={t("assistant-tasks.today_sec_today")} testId="today">
           {!!body.working && (
             <DigestRow testId="working" mark={{ dot: "bg-orange" }} title={t("assistant-tasks.today_working", { count: body.working })}
-              open={() => requestRunningTray(conversation)} openTitle={t("assistant-tasks.today_working_open")} />
+              open={() => requestRunningTray(conversation)} />
           )}
           {meetings.map((m, i) => {
             const at = formatDate(m.start, { hour: "2-digit", minute: "2-digit" });

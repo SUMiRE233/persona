@@ -26,6 +26,7 @@ import { Button, cx, toast } from "../../ui/atoms";
 import { TodoStageBar } from "../TodoStageBar";
 import { VerifyDrawerLayout } from "./VerifyDrawerLayout";
 import { DigestHead, DigestRow, DigestSection } from "./Digest";
+import { stateName } from "../../lib/state-labels";
 
 const TaskDeliverables = lazyPage(() => import("./TaskDeliverables").then((m) => m.default));
 const BriefSetupRows = lazyPage(() => import("./BriefSetup").then((m) => m.BriefSetupRows));
@@ -76,8 +77,7 @@ export function meta(row: Pick<BriefRow, "waited_s" | "nudged" | "from">): strin
 
 function WaitingRow({ row }: { row: BriefRow }) {
   const { open, action } = rowOpen(row);
-  return <DigestRow testId="waiting" mark={{ dot: "bg-status-needs" }} title={row.title} detail={meta(row)} open={open}
-    openTitle={t("assistant-brief.open_row", { title: row.title })} action={action} />;
+  return <DigestRow testId="waiting" mark={{ dot: "bg-status-needs" }} title={row.title} detail={meta(row)} open={open} action={action} />;
 }
 
 /** What the Accept button of a task says: it asked, the hub took it, or the round is already over. */
@@ -277,21 +277,18 @@ function LaterRow({ row, conversation }: { row: BriefRow; conversation: string }
     );
   };
   const { open, action } = rowOpen(row);
+  const done = state === "marked" || state === "handled";
+  const marked = done ? <span data-brief-marked={state}>{t(state === "marked" ? "assistant-brief.later_marked" : "assistant-brief.handled")}</span> : undefined;
+  const label = t("assistant-brief.later_done_row", { title: row.title });
+  // the row opens its chat; Handled takes it off the list from the row's end, as the trays' × does
+  if (open) return <DigestRow testId="later" mark={{ icon: "chat", tone: "text-ink-3" }} title={row.title} detail={meta(row)} state={marked} open={open}
+    remove={done ? undefined : { label, onClick: mark, busy: state === "busy" }} />;
   return (
-    <DigestRow testId="later" mark={{ icon: "chat", tone: "text-ink-3" }} title={row.title} detail={meta(row)} open={open}
-      openTitle={t("assistant-brief.open_row", { title: row.title })}
-      action={<>
+    <DigestRow testId="later" mark={{ icon: "chat", tone: "text-ink-3" }} title={row.title} detail={meta(row)} state={marked}
+      action={<span className="flex shrink-0 items-center gap-2">
         {action}
-        {state === "marked" || state === "handled" ? (
-          <span className="shrink-0 text-label text-ink-2" data-brief-marked={state}>
-            {t(state === "marked" ? "assistant-brief.later_marked" : "assistant-brief.handled")}
-          </span>
-        ) : (
-          <Button busy={state === "busy"} title={t("assistant-brief.later_done_row", { title: row.title })} onClick={mark}>
-            {t("assistant-brief.later_done")}
-          </Button>
-        )}
-      </>} />
+        {!done && <Button busy={state === "busy"} title={label} onClick={mark}>{t("assistant-brief.later_done")}</Button>}
+      </span>} />
   );
 }
 
@@ -307,11 +304,11 @@ export function BriefCard({ item }: { item: FeedItem }) {
       <DigestHead title={body.title || t("assistant-brief.title")} at={body.at} />
 
       {body.waiting_unknown ? (
-        <Section title={t("assistant-brief.sec_waiting")} count="?">
+        <Section title={stateName("needs_you")} count="?">
           <div className="py-1 text-meta text-ink-2">{t("assistant-brief.waiting_unknown")}</div>
         </Section>
       ) : (
-        <Section title={t("assistant-brief.sec_waiting")} count={body.waiting.length}>
+        <Section title={stateName("needs_you")} count={body.waiting.length}>
           {body.waiting.map((r) => (
             <WaitingRow key={r.id} row={r} />
           ))}
@@ -346,7 +343,7 @@ export function BriefCard({ item }: { item: FeedItem }) {
         <Section title={t("assistant-brief.supervision_deferred")} count={body.deferred_supervision.length}>
           {body.deferred_supervision.map((row) => (
             <DigestRow key={row.id} testId="deferred" mark={{ icon: "list", tone: "text-ink-3" }} title={row.title} detail={row.reason}
-              open={() => openTask(row.todo_id)} openTitle={t("assistant-brief.open_row", { title: row.title })} />
+              open={() => openTask(row.todo_id)} />
           ))}
         </Section>
       )}
@@ -368,7 +365,7 @@ export function BriefCard({ item }: { item: FeedItem }) {
           {body.progress.map((p) => (
             <DigestRow key={p.id} testId="progress" mark={{ dot: "bg-orange" }} title={p.title}
               detail={<TodoStageBar stage={p.stage} stageKind={p.stage_kind} />}
-              open={() => openTask(p.id)} openTitle={t("assistant-brief.open_row", { title: p.title })} />
+              open={() => openTask(p.id)} />
           ))}
           <More n={body.progress_total - body.progress.length} />
         </Section>

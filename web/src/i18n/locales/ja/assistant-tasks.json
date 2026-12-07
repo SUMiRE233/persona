@@ -279,10 +279,8 @@
   "inbox_forward_summary_failed_other": "{count} 件転送失敗",
   "inbox_forward_open_message": "元のメッセージ",
   "inbox_forward_open_link": "リンクを開く",
-  "today_sec_needs": "要対応",
   "today_sec_past": "昨夜から",
   "today_sec_today": "今日",
   "today_sec_messages": "メッセージ",
-  "today_review_detail": "確認待ち",
-  "today_working_open": "進行中のタスクを見る"
+  "today_review_detail": "確認待ち"
 }

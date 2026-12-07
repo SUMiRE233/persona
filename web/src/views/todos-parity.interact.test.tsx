@@ -169,7 +169,7 @@ describe("the 今天 card's working row", () => {
     window.addEventListener("persona:task-running", listen);
     try {
       await render(<FeedLineView item={{ id: "f1", conversation: "c1", at: iso(0), kind: "today", body: { date: "2026-11-05", working: 1 } }} />);
-      await click(document.querySelector<HTMLButtonElement>('[data-digest-row="working"] button')!);
+      await click(document.querySelector<HTMLButtonElement>('button[data-digest-row="working"]')!);
       expect(asked).toEqual(["c1"]);
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     } finally {
