@@ -334,7 +334,7 @@ export function createGrokRuntime(options = {}) {
   function row(s) {
     return { session_id: s.id, cwd: s.cwd, title: s.title, status: s.running || s.queued ? 'working' : s.items.length ? 'done' : 'idle',
       updated_at: s.updated, rev: s.rev, model: s.model, effort: s.effort, ...(s.modeKnown ? { permission_mode: s.mode } : {}),
-      last_text: s.lastText, launcher, agent_label: 'Grok', space_id: s.cwd, space_name: basename(s.cwd),
+      last_text: s.lastText, launcher, agent: 'grok', agent_label: 'Grok', space_id: s.cwd, space_name: basename(s.cwd),
       ...(s.failure ? { turn_error: `API Error: ${s.failure}` } : {}),
       efforts: modelOptions(catalog, s.model).find((m) => m.id === s.model)?.efforts }
   }
@@ -371,6 +371,10 @@ export function createGrokRuntime(options = {}) {
         if (!liveRow.active_at && disk.active_at) liveRow.active_at = disk.active_at
         if (!liveRow.started_at && disk.started_at) liveRow.started_at = disk.started_at
         if (!liveRow.archived && disk.archived) liveRow.archived = disk.archived
+        // The live list row carries the runtime identity too; keep the disk row's agent as a
+        // fallback so a merge source can never yield a history row without its agent.
+        if (!liveRow.agent && disk.agent) liveRow.agent = disk.agent
+        if (!liveRow.agent_label && disk.agent_label) liveRow.agent_label = disk.agent_label
       }
       byId.set(liveRow.session_id, liveRow)
     }
