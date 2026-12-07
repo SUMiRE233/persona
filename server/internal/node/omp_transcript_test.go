@@ -18,7 +18,7 @@ import (
 func writeOmpTranscript(t *testing.T, sessionsDir, dir, id string, mod time.Time, entries []string) string {
 	t.Helper()
 	d := filepath.Join(sessionsDir, dir)
-	if err := os.MkdirAll(d, 0o700, 0o700); err != nil {
+	if err := os.MkdirAll(d, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
