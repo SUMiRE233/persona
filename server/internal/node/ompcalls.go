@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // ompStoppedRefusal is a call a stopped session has nothing to answer with (no terminal, nothing running). The text
