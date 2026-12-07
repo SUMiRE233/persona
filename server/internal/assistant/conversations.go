@@ -389,6 +389,10 @@ type relayMsg struct {
 	// NoWake marks an explicit wake: false silent send, skipped by keptwatch/relay_kept; older versions ignore it and see zero LookBy.
 	DeferredWake bool `json:"deferred_wake,omitempty"`
 	NoWake       bool `json:"no_wake,omitempty"`
+	// WakeAt is the caller-requested deadline of a conversation_send wake_by quiet-deadline send; zero means a
+	// fanout-cap deferred wake eligible at its next slot. It travels in the assistant_relay_later payload JSONB, so
+	// no migration is needed; older managers ignore it and wake at the persisted delayed-wait At.
+	WakeAt time.Time `json:"wake_at,omitzero"`
 	// LookBy/LookByTold track 24h unread notices for watched kept sends (keptwatch, #22428); older versions drop them.
 	LookBy     time.Time `json:"look_by,omitzero"`
 	LookByTold bool      `json:"look_by_told,omitempty"`
@@ -1491,6 +1495,7 @@ func sameRelayValue(a, b relayMsg) bool {
 		m.QueuedAt = m.QueuedAt.Round(0).UTC()
 		m.DecisionAt = m.DecisionAt.Round(0).UTC()
 		m.Due = m.Due.Round(0).UTC()
+		m.WakeAt = m.WakeAt.Round(0).UTC()
 		m.LookBy = m.LookBy.Round(0).UTC()
 		m.TriedAt = m.TriedAt.Round(0).UTC()
 		m.LookAfter = m.LookAfter.Round(0).UTC()
@@ -2577,10 +2582,11 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 
 func (s *Service) toolConversationSend(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		ID    string `json:"id"`
-		Text  string `json:"text"`
-		Quote string `json:"quote"`
-		Wake  *bool  `json:"wake"`
+		ID     string `json:"id"`
+		Text   string `json:"text"`
+		Quote  string `json:"quote"`
+		Wake   *bool  `json:"wake"`
+		WakeBy string `json:"wake_by"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("invalid conversation_send arguments: %w", err)
@@ -2588,9 +2594,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	if strings.TrimSpace(a.Text) == "" {
 		return "", errors.New("text is empty")
 	}
-	later := a.Wake != nil && !*a.Wake
-	if later && strings.TrimSpace(a.Quote) != "" {
-		return "", errors.New("a quote hands on the owner's request, which must wake its receiver: send it without wake: false")
+	mode, wakeAt, err := keptwatch.ValidateWakeArgs(a.Wake, a.WakeBy, a.Quote, time.Now(), s.location(ctx))
+	if err != nil {
+		return "", err
 	}
 	c, err := s.accessibleConversation(ctx, self, a.ID)
 	if err != nil {
@@ -2620,8 +2626,8 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	if err != nil {
 		return "", err
 	}
-	if later {
-		// Explicit wake: false: kept silently for the receiver, never woken on its own and unwatched by relay_kept (#11614).
+	if mode == keptwatch.WakeNever {
+		// Explicit wake: false: kept silently, never woken on its own and unwatched by relay_kept (#11614).
 		n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: time.Now().UTC(), NoWake: true})
 		if !ok {
 			return "", errors.New("not kept: the relay state could not be read or saved; try again shortly")
@@ -2630,6 +2636,19 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		s.publish(ctx)                     // the receiver shows it waiting above its composer
 		return fmt.Sprintf("Kept for %q without waking it (%d kept there): it goes in with the next message that conversation gets for anything else. No reply will come from it; no need to send it again.",
 			conversationName(c, s.settings(ctx).Main), n), nil
+	}
+	if mode == keptwatch.WakeByDeadline {
+		// Quiet deadline: DeferredWake + WakeAt in Later and a durable wait at the deadline; a natural wake before
+		// it piggybacks the message and cancels the wait, so the deadline fires at most once (keptwatch/deadline.go).
+		now := time.Now().UTC()
+		n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: now, DeferredWake: true, WakeAt: wakeAt})
+		if !ok {
+			return "", errors.New("not kept: the relay state could not be read or saved; try again shortly")
+		}
+		s.scheduleDeferredWake(ctx, self, c.SessionID, c.MachineID, wakeAt, now)
+		s.spawnReported(self, c.SessionID)
+		s.publish(ctx)
+		return keptwatch.KeptDeadlineAnswer(conversationName(c, s.settings(ctx).Main), n, wakeAt, s.location(ctx), now), nil
 	}
 	fanoutChecked, fanoutAccepted := false, false
 	var fanoutPrev time.Time
@@ -2643,7 +2662,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			if !ok {
 				return "", errors.New("not kept: the relay state could not be read or saved; try again shortly")
 			}
-			due := s.scheduleFanoutWake(ctx, self, c.SessionID, c.MachineID, fanoutAt)
+			due := s.scheduleDeferredWake(ctx, self, c.SessionID, c.MachineID, time.Time{}, fanoutAt)
 			s.spawnReported(self, c.SessionID)
 			s.publish(ctx)
 			return keptwatch.KeptAnswer(conversationName(c, s.settings(ctx).Main), n, due.Sub(fanoutAt)), nil
