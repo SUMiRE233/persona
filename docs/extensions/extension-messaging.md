@@ -52,7 +52,11 @@ owner's own devices, the template needing a chair and another speaking Agent), t
 message), made from the template on first use and reused on every later trigger in the topic. Each Agent's statement
 and the chair's summary go back into the topic as a reply in thread from the hub's one bot, prefixed `【name】`; the <!-- i18n-ignore -->
 owner's own messages, system lines, relay drafts and late replies stay in the hub, as does everything while the
-liaison is off, from a group no topic is bound to, or for a blocked chat. See [bots.md](bots.md#roundtables-from-a-topic).
+liaison is off, from a group no topic is bound to, or for a blocked chat. In a bound topic the owner's @ of the bot
+stops the round, has the chair sum up (`Executor.Summarize`), hands the next turn to a named member, or takes over; a
+member list after the topic seats only those members; the chair's summary is followed by a link to the group on the
+hub's `public_url`. Turning the liaison on is the owner's authorisation for the bot to speak in every bound topic.
+See [bots.md](bots.md#roundtables-from-a-topic).
 
 ## 2. Manifest
 

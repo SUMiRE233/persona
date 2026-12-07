@@ -532,11 +532,29 @@ whose Agents (a chair and at least one other) sit at every table opened from Fei
   makes a collab group from the template and binds the topic to it (`collab.lark` in the settings table, the last 500
   topics); every later trigger in the topic opens the next roundtable in the same group. Audited as
   `bot_collab_roundtable` (chat, group, whether it was made now; never the words).
+- **Who sits**: the whole template, or only the members named at the end of the command,
+  `/圆桌 <topic> 成员：Fable、Carbon` (`members: Fable, Carbon`; a display name or id, any case). The chair always sits. <!-- i18n-ignore -->
+  A name that matches nobody gets a line listing who can be named, and no table is opened and no group made. The run's
+  `ParticipantOrder` holds the named members, so only they speak.
+- **The owner in the topic** (`collabLarkInterject`): in a bound topic the owner's @ of the bot is read as
+  - `停` or `/stop`: the round in flight ends (`EndRun`); a member still working is cancelled and its late answer stays in the hub; <!-- i18n-ignore -->
+  - `总结` or `/summary`: the chair writes the closing summary (`Executor.Summarize`, `prompts/agents/collab_chair_summary.md`, in the owner's language). A member still speaking is stopped first (a takeover). A roundtable waiting for its chair is closed by the summary as converged; after a takeover it is a `chair_summary` message of its own that changes no run; <!-- i18n-ignore -->
+  - `让 <name> 再看一下` or `/ask <name> <what to add>`: the owner's explicit @ of that member, posted to the group, takes the next turn (a running roundtable is taken over first, so its order does not also go on); <!-- i18n-ignore -->
+  - any other words: a takeover (the epoch goes up, whoever speaks stops) with the words kept in the group as the owner's message. Nobody answers until the owner @s someone.
+
+  A short note under each says what was done. Someone else's message in a bound topic is never read as one of these:
+  it goes to the group access policy as before, and at most is data. The owner's words without the bot's @ are not
+  read either.
 - **What the bot writes there**: a note under the trigger, then each Agent's statement and the chair's summary, one
   at a time in the order said, as replies in the root message's thread, prefixed `【name】` and clipped to 6000 <!-- i18n-ignore -->
-  characters. A reply whose root is gone is dropped, never sent into the chat (`no_detour`). The owner's own messages,
-  system lines, relay drafts, replies that came back after a takeover and edits stay in the hub, and nothing at all
-  leaves while the liaison is off, for a group no topic is bound to, or for a chat on the blocklist.
+  characters. After the chair's summary, one more line links to the group in Persona's Messages
+  (`<public_url>/messages/source/collab/<group>`, from the hub's `public_url` / `PERSONA_PUBLIC_URL`; with none set
+  no link is sent, and no host is guessed). A reply whose root is gone is dropped, never sent into the chat
+  (`no_detour`). The owner's own messages, system lines, relay drafts, replies that came back after a takeover and
+  edits stay in the hub, and nothing at all leaves while the liaison is off, for a group no topic is bound to, or for
+  a chat on the blocklist.
+- **Authorisation**: turning the liaison on is the owner's authorisation for this bot to speak in every topic bound
+  this way, in place of a confirmation on the phone before the first post. Turning it off stops every post at once.
 
 ### Reading a group with /read
 

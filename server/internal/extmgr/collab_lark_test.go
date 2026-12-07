@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,17 +22,76 @@ const (
 	larkTopicRoot = "om_root"
 )
 
-// fakeCollabTransport answers every turn at once with the member's name.
+// fakeCollabTransport answers every turn with the member's name, at once, or once release is closed while hold is
+// set; a summary turn (the chair's, on the owner's request) is answered as one.
 type fakeCollabTransport struct {
-	mu    sync.Mutex
-	turns []string
+	mu      sync.Mutex
+	turns   []string
+	prompts map[string][]string // member id -> the prompts it got
+	hold    bool
+	release chan struct{}
 }
 
-func (f *fakeCollabTransport) DispatchTurn(_ context.Context, req collabwire.TurnDispatchRequest) (collabwire.TurnDispatchOutput, error) {
+func (f *fakeCollabTransport) DispatchTurn(ctx context.Context, req collabwire.TurnDispatchRequest) (collabwire.TurnDispatchOutput, error) {
+	id := string(req.Member.ParticipantID)
 	f.mu.Lock()
-	f.turns = append(f.turns, string(req.Member.ParticipantID))
+	f.turns = append(f.turns, id)
+	if f.prompts == nil {
+		f.prompts = map[string][]string{}
+	}
+	f.prompts[id] = append(f.prompts[id], req.Prompt)
+	hold, release := f.hold, f.release
 	f.mu.Unlock()
+	if hold {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return collabwire.TurnDispatchOutput{}, ctx.Err()
+		}
+	}
+	if strings.HasPrefix(string(req.Permit.TurnID), "summary_") {
+		return collabwire.TurnDispatchOutput{Text: "summary by " + req.Member.DisplayName, Tokens: 10}, nil
+	}
 	return collabwire.TurnDispatchOutput{Text: "view of " + req.Member.DisplayName, Tokens: 10}, nil
+}
+
+// holdTurns makes every later turn wait until the returned func is called (or the turn is cancelled).
+func (f *fakeCollabTransport) holdTurns() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold, f.release = true, make(chan struct{})
+	ch := f.release
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			f.hold = false
+			f.mu.Unlock()
+			close(ch)
+		})
+	}
+}
+
+func (f *fakeCollabTransport) turnsOf(id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, t := range f.turns {
+		if t == id {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeCollabTransport) lastPrompt(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.prompts[id]
+	if len(p) == 0 {
+		return ""
+	}
+	return p[len(p)-1]
 }
 
 type larkWorld struct {
@@ -50,6 +110,7 @@ func newLarkWorld(t *testing.T, liaison bool) *larkWorld {
 	w.pair(t)
 	tr := &fakeCollabTransport{}
 	w.h.collab.transport = tr
+	w.h.cfg.PublicURL = "https://persona.example.com/" // set before anything relays: the liaison's worker reads it
 	t.Cleanup(w.h.stopCollab)
 	lw := &larkWorld{botWorld: w, mux: w.h.routes(), tok: deviceToken("phone-lark", roleFull), tr: tr}
 	if code, out := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab", lw.tok, `{"enabled":true}`); code != http.StatusOK {
@@ -287,5 +348,223 @@ func TestCollabLarkSettingChecksTheTemplate(t *testing.T) {
 	watch := deviceToken("watch-lark", roleAnswer)
 	if code, _ := call(t, lw.mux, http.MethodPut, "/api/v1/settings/collab/lark", watch, `{"enabled":false}`); code != http.StatusForbidden {
 		t.Fatalf("an answer-only device changed it: %d", code)
+	}
+}
+
+// detail is the bound group's detail as the apps read it.
+func (lw *larkWorld) detail(t *testing.T, group collabwire.GroupID) map[string]any {
+	t.Helper()
+	code, out := call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups/"+string(group), lw.tok, "")
+	if code != http.StatusOK {
+		t.Fatalf("detail: %d %v", code, out)
+	}
+	return out
+}
+
+func groupEpoch(d map[string]any) float64 { return d["group"].(map[string]any)["epoch"].(float64) }
+
+func activeRunStatus(d map[string]any) string {
+	if r, ok := d["active_run"].(map[string]any); ok {
+		return r["status"].(string)
+	}
+	return ""
+}
+
+// ownerMessages are the owner's own messages in the group, their words.
+func ownerMessages(d map[string]any) []string {
+	var out []string
+	for _, raw := range d["messages"].([]any) {
+		m := raw.(map[string]any)
+		if m["sender_id"] == string(collabOwnerID) && m["kind"] == "statement" {
+			out = append(out, m["text"].(string))
+		}
+	}
+	return out
+}
+
+// inTopic is the owner's @bot message in the topic of larkTopicRoot, once the bot has answered it (the bot takes
+// messages in its own goroutine), with every turn it started run.
+func (lw *larkWorld) inTopic(t *testing.T, id, words string) {
+	t.Helper()
+	lw.send(t, roundtableEvent(id, "ou_me", "@_user_1 "+words, atBot))
+	lw.api.find(t, "/open-apis/im/v1/messages/"+id+"/reply")
+	lw.settle(t)
+}
+
+// The owner's words in a bound topic: summary closes the roundtable through its chair, and the Messages link follows
+// it; stop ends the round in flight; /ask and 让…再看一下 hand the next turn to one member; anything else takes over
+// (epoch + 1) and is kept as the owner's message. Someone else's words, and the owner's without the @, change nothing.
+func TestCollabLarkOwnerInterjectsInTheTopic(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /圆桌 发布节奏", atBot))
+	lw.api.find(t, "【Codex】view of Codex")
+	lw.settle(t)
+	b := lw.bound(t)
+
+	// 总结: every statement is in, so the chair closes the roundtable; the summary and then the link come back.
+	lw.inTopic(t, "om_sum", "总结")
+	sum := lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "【Host】summary by Host", `"reply_in_thread":true`)
+	link := lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "https://persona.example.com/messages/source/collab/"+string(b.GroupID))
+	if sum == link || lw.api.count("https://persona.example.com/messages/source/collab/") != 1 {
+		t.Fatalf("the link is not one line of its own after the summary:\n%s\n%s", sum, link)
+	}
+	if p := lw.tr.lastPrompt("host"); !strings.Contains(p, "Claude: view of Claude") || !strings.Contains(p, "Codex: view of Codex") || !strings.Contains(p, "简体中文") {
+		t.Fatalf("the chair's summary prompt lacks the statements or the owner's language:\n%s", p)
+	}
+	d := lw.detail(t, b.GroupID)
+	runs := d["runs"].([]any)
+	if st := runs[len(runs)-1].(map[string]any)["status"]; st != "converged" {
+		t.Fatalf("the summarised roundtable is %v, want converged", st)
+	}
+
+	// 停 while a member is still speaking: the round ends, nothing that member says later comes out.
+	release := lw.tr.holdTurns()
+	defer release()
+	lw.send(t, roundtableEvent("om_rt2", "ou_me", "@_user_1 /roundtable second pass", atBot))
+	eventually(t, 5*time.Second, "a turn in flight", func() bool { return activeRunStatus(lw.detail(t, b.GroupID)) == "running" })
+	epochBefore := groupEpoch(lw.detail(t, b.GroupID))
+	// Someone else's 停 and the owner's words without the @ change nothing.
+	lw.send(t, roundtableEvent("om_x_stop", "ou_stranger", "@_user_1 停", atBot))
+	lw.send(t, roundtableEvent("om_no_at", "ou_me", "停", nil))
+	// A marker that changes nothing: once it is answered, the two before it have been through.
+	lw.send(t, roundtableEvent("om_mark", "ou_me", "@_user_1 /ask Nobody", atBot))
+	lw.api.find(t, "/open-apis/im/v1/messages/om_mark/reply", "Nobody")
+	if d := lw.detail(t, b.GroupID); activeRunStatus(d) != "running" || groupEpoch(d) != epochBefore {
+		t.Fatalf("someone else's 停 or the owner's without the @ changed the round: %v, epoch %v → %v", activeRunStatus(d), epochBefore, groupEpoch(d))
+	}
+	lw.send(t, roundtableEvent("om_stop", "ou_me", "@_user_1 停", atBot))
+	lw.api.find(t, "/open-apis/im/v1/messages/om_stop/reply")
+	release()
+	lw.settle(t)
+	if lw.api.count("/open-apis/im/v1/messages/om_x_stop/reply") != 0 || lw.api.count("/open-apis/im/v1/messages/om_no_at/reply") != 0 {
+		t.Fatal("the bot answered someone else's 停, or the owner's without the @")
+	}
+	d = lw.detail(t, b.GroupID)
+	if activeRunStatus(d) != "" {
+		t.Fatalf("the round is still active after 停: %v", d["active_run"])
+	}
+	if n := lw.api.count("view of"); n != 2 {
+		t.Fatalf("%d statements relayed, want the first round's 2 only (the held turn was stopped)", n)
+	}
+
+	// /ask Codex <what to add>: Codex alone takes the next turn and sees the owner's words.
+	before := lw.tr.turnsOf("claude")
+	lw.inTopic(t, "om_ask", "/ask codex 补充一下回滚方案")
+	if p := lw.tr.lastPrompt("codex"); !strings.Contains(p, "@codex 补充一下回滚方案") {
+		t.Fatalf("Codex's turn lacks the owner's ask:\n%s", p)
+	}
+	if lw.tr.turnsOf("claude") != before {
+		t.Fatal("/ask Codex woke Claude too")
+	}
+	if n := lw.api.count("【Codex】view of Codex"); n != 2 {
+		t.Fatalf("Codex's second answer was relayed %d times in all, want 2", n)
+	}
+	// 让 Claude 再看一下: the same, in words.
+	lw.inTopic(t, "om_ask2", "让 Claude 再看一下")
+	if lw.tr.turnsOf("claude") != before+1 {
+		t.Fatal("让 Claude 再看一下 did not reach Claude")
+	}
+	// An unknown name: a hint, nobody woken.
+	turns := len(lw.tr.turns)
+	lw.inTopic(t, "om_ask3", "/ask Nobody 看看")
+	lw.api.find(t, "/open-apis/im/v1/messages/om_ask3/reply", "Nobody", "Claude")
+	if len(lw.tr.turns) != turns {
+		t.Fatal("an unknown name woke someone")
+	}
+
+	// Anything else takes over: epoch + 1, the words kept as the owner's, never sent back out.
+	epoch := groupEpoch(lw.detail(t, b.GroupID))
+	lw.inTopic(t, "om_take", "我觉得应该先发安卓")
+	d = lw.detail(t, b.GroupID)
+	if groupEpoch(d) != epoch+1 || !slices.Contains(ownerMessages(d), "我觉得应该先发安卓") {
+		t.Fatalf("takeover: epoch %v → %v, owner messages %q", epoch, groupEpoch(d), ownerMessages(d))
+	}
+	if lw.api.count("【Owner】") != 0 || lw.api.count("先发安卓") != 0 {
+		t.Fatal("the owner's own words went back out")
+	}
+	if len(lw.tr.turns) != turns {
+		t.Fatal("the takeover woke someone")
+	}
+}
+
+// "/圆桌 <topic> 成员：…" seats only the named members of the template, with its chair; a name that matches nobody
+// gets a hint and opens nothing.
+func TestCollabLarkNamedMembers(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	before := lw.groups(t)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /圆桌 发布节奏 成员：Fable、Carbon", atBot))
+	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "Fable", "Carbon", "Claude")
+	lw.settle(t)
+	lw.h.collabLark.mu.Lock()
+	n := len(lw.h.collabLark.state.Bindings)
+	lw.h.collabLark.mu.Unlock()
+	if lw.groups(t) != before || n != 0 || len(lw.tr.turns) != 0 {
+		t.Fatalf("unknown names opened something: groups %d → %d, bindings %d, turns %v", before, lw.groups(t), n, lw.tr.turns)
+	}
+
+	lw.send(t, roundtableEvent("om_named", "ou_me", "@_user_1 /圆桌 发布节奏 成员：codex", atBot))
+	opened := lw.api.find(t, "/open-apis/im/v1/messages/om_named/reply", "Codex")
+	lw.settle(t)
+	if strings.Contains(opened, "Claude") || !strings.Contains(opened, "Host") {
+		t.Fatalf("the opening note seats the wrong members: %s", opened)
+	}
+	if lw.tr.turnsOf("codex") != 1 || lw.tr.turnsOf("claude") != 0 {
+		t.Fatalf("turns %v, want Codex alone", lw.tr.turns)
+	}
+	if lw.api.count("【Codex】view of Codex") != 1 || lw.api.count("【Claude】") != 0 {
+		t.Fatal("the relayed statements are not Codex's alone")
+	}
+}
+
+func TestCollabLarkParsesCommands(t *testing.T) {
+	for _, c := range []struct {
+		in, topic string
+		names     []string
+		ok        bool
+	}{
+		{"/圆桌 发布节奏", "发布节奏", nil, true},
+		{"/圆桌 发布节奏 成员：Fable、Carbon", "发布节奏", []string{"Fable", "Carbon"}, true},
+		{"/roundtable release members: Fable, Carbon", "release", []string{"Fable", "Carbon"}, true},
+		{"/roundtable release 成员:Fable，Carbon", "release", []string{"Fable", "Carbon"}, true},
+		{"/圆桌 成员：Fable", "", nil, false},
+		{"/roundtables x", "", nil, false},
+	} {
+		topic, names, ok := collabLarkCommand(c.in)
+		if ok != c.ok || topic != c.topic || !slices.Equal(names, c.names) {
+			t.Errorf("%q → %q %q %v, want %q %q %v", c.in, topic, names, ok, c.topic, c.names, c.ok)
+		}
+	}
+	for _, c := range []struct{ in, kind, name, extra string }{
+		{"停", collabLarkStop, "", ""},
+		{"/stop", collabLarkStop, "", ""},
+		{"总结。", collabLarkSummary, "", ""},
+		{"/summary", collabLarkSummary, "", ""},
+		{"/ask Fable 看看回滚", collabLarkAsk, "Fable", "看看回滚"},
+		{"让 Carbon 再看一下", collabLarkAsk, "Carbon", ""},
+		{"让Carbon再看一下，重点是性能", collabLarkAsk, "Carbon", "重点是性能"},
+		{"停一下我想想", collabLarkTakeover, "", "停一下我想想"},
+		{"/asking x", collabLarkTakeover, "", "/asking x"},
+	} {
+		kind, name, extra := collabLarkInterjection(c.in)
+		if kind != c.kind || name != c.name || extra != c.extra {
+			t.Errorf("%q → %s %q %q, want %s %q %q", c.in, kind, name, extra, c.kind, c.name, c.extra)
+		}
+	}
+}
+
+// The link is built from the hub's public address only: none configured, no link.
+func TestCollabLarkGroupLinkUsesThePublicAddress(t *testing.T) {
+	h := newTestManager(t)
+	for _, c := range []struct{ base, want string }{
+		{"https://persona.example.com", "https://persona.example.com/messages/source/collab/grp_1"},
+		{"https://example.com/persona/", "https://example.com/persona/messages/source/collab/grp_1"},
+		{"", ""},
+		{"not a url", ""},
+	} {
+		h.cfg.PublicURL = c.base
+		got, ok := h.collabLarkGroupLink("grp_1")
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("%q → %q %v, want %q", c.base, got, ok, c.want)
+		}
 	}
 }
