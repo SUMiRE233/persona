@@ -54,7 +54,8 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 		return sessionhistory.Answer{}, err
 	}
 	switch p.Source {
-	case "", sessionhistory.SourceClaude, sessionhistory.SourceCodex, sessionhistory.SourceRuntime:
+	case "", sessionhistory.SourceClaude, sessionhistory.SourceCodex, sessionhistory.SourceRuntime,
+		sessionhistory.SourceTraex, sessionhistory.SourceOmp:
 	default:
 		return sessionhistory.Answer{}, errors.Join(sessionhistory.ErrInvalid, errors.New("unknown source "+p.Source))
 	}
@@ -103,6 +104,39 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 			ans.Sources = append(ans.Sources, state)
 		}
 	}
+	// The connected omp extension runs as an omp-<pid> runtime and already serves its full catalog through
+	// listHistory; the built-in omp disk scan covers stopped sessions with no extension connection. Dedup by id so
+	// the same file is not listed twice when both sources answer.
+	runtimeHistoryIDs := map[string]bool{}
+	for _, part := range parts {
+		for _, it := range part.Items {
+			if it.V.Source == sessionhistory.SourceRuntime {
+				runtimeHistoryIDs[it.V.Session.SessionID] = true
+			}
+		}
+	}
+	if wants(sessionhistory.SourceTraex) {
+		traexItems := n.traexHistory(q, ownedOnly)
+		var traexPart sessionhistory.Part[sessionhistory.Row]
+		traexPart.Items = sessionhistory.After(traexItems, after)
+		parts = append(parts, traexPart)
+		var traexState sessionhistory.SourceState
+		traexState.Source = sessionhistory.SourceTraex
+		traexState.Honored = true
+		traexState.Complete = true
+		ans.Sources = append(ans.Sources, traexState)
+	}
+	if wants(sessionhistory.SourceOmp) {
+		ompItems := n.ompHistory(q, ownedOnly, runtimeHistoryIDs)
+		var ompPart sessionhistory.Part[sessionhistory.Row]
+		ompPart.Items = sessionhistory.After(ompItems, after)
+		parts = append(parts, ompPart)
+		var ompState sessionhistory.SourceState
+		ompState.Source = sessionhistory.SourceOmp
+		ompState.Honored = true
+		ompState.Complete = true
+		ans.Sources = append(ans.Sources, ompState)
+	}
 	for _, s := range ans.Sources {
 		ans.Complete = ans.Complete && s.Honored && s.Complete
 	}
@@ -110,6 +144,15 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 	for _, it := range page {
 		if ownedOnly {
 			it.V.Session.StartedByPersona = true
+		}
+		if it.V.Session.Agent == "" {
+			// Every history row names its runtime: the built-in sources set Agent explicitly and runtime rows are
+			// normalized from the hello agent; this keeps the wire invariant for any future source.
+			if it.V.Runtime != "" {
+				it.V.Session.Agent = it.V.Runtime
+			} else {
+				it.V.Session.Agent = it.V.Source
+			}
 		}
 		it.V.Session.Title = transcript.ListTitle(it.V.Session.Title) // as the live list's rows (sessionListIn, #16343)
 		ans.Rows = append(ans.Rows, it.V)
