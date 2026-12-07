@@ -669,7 +669,7 @@ func (h *Manager) annotateCollabMessage(w http.ResponseWriter, r *http.Request, 
 		h.writeCollabErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"message": m})
+	writeJSON(w, extwire.CollabMessageResult{Message: m})
 }
 
 // requestCollabRevision sends an annotated message back to the Agent that wrote it, in one step: the owner's explicit
@@ -703,5 +703,5 @@ func (h *Manager) requestCollabRevision(w http.ResponseWriter, r *http.Request, 
 		h.writeCollabErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"message": res.Message, "run": res.Run})
+	writeJSON(w, extwire.CollabRevisionResult{Message: res.Message, Run: res.Run})
 }

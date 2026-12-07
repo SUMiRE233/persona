@@ -524,3 +524,15 @@ type CollabRelayResult struct {
 type CollabRoundtableResult struct {
 	Run collabwire.GroupRun `json:"run"`
 }
+
+// CollabMessageResult answers the owner's annotation of a collaboration group's message: the message as it is now.
+type CollabMessageResult struct {
+	Message collabwire.GroupMessage `json:"message"`
+}
+
+// CollabRevisionResult answers POST /api/v1/collab/groups/{id}/messages/{msg}/request-revision: the owner's request
+// as posted, and the run it started or joined.
+type CollabRevisionResult struct {
+	Message collabwire.GroupMessage `json:"message"`
+	Run     *collabwire.GroupRun    `json:"run,omitempty"`
+}
