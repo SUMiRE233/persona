@@ -923,7 +923,7 @@ struct ChatView: View {
             if viewing != nil { model.subscribe(shownKey, by: owner) }
             if !backgroundActivity {
                 model.show(key, by: owner)
-                model.markSeen(key)
+                model.sawChat(key)
             }
             #if os(iOS)
             updateQuestionReads(shown: true)
@@ -971,7 +971,7 @@ struct ChatView: View {
         }
         #endif
         .onChange(of: session?.needsSeen()) { _, unseen in
-            if !backgroundActivity, unseen == true && model.visibleSession == key { model.markSeen(key) }
+            if !backgroundActivity, unseen == true && model.visibleSession == key { model.sawChat(key) }
         }
         .stackSegment()
     }
@@ -4607,6 +4607,11 @@ struct ChatView: View {
     }
 
     @ViewBuilder private var moreMenuItems: some View {
+        // Manual mark as read (#7356): opening the chat left it Unread; this is how it stops being
+        if model.manualRead(in: key.group), session?.state == .unread {
+            Button { model.markSeen(key) } label: { Label("Mark as Read", systemImage: Theme.Icon.success).lineLimit(1) }
+                .accessibilityIdentifier("chat-mark-read")
+        }
         if isBotmuxSession { BotmuxModePicker(mode: $botmuxMode) }
         #if os(iOS)
         if style == .dev, let host { hostedMenuItems(host) }
@@ -6328,7 +6333,7 @@ struct ChatView: View {
         position = ScrollPosition(edge: .top)
         model.subscribe(next, by: owner)
         model.show(next, by: owner)
-        model.markSeen(next)
+        model.sawChat(next)
         if style == .dev {
             AppModel.rememberChat(next)
             #if os(iOS)
@@ -7276,6 +7281,7 @@ struct Composer: View, Equatable {
                 ultracodeLost: showsUltracodeLost,
                 compaction: model.compactionNote(key) != nil,
                 pushHealth: isMain && PushHealthStore.shared.notice(group: key.group) != nil,
+                tabsMoved: isMain && TabBarNotice.waiting(shell: shell),
                 voiceEnded: showsVoiceEnded,
                 suggestion: activeSuggestion != nil
             )
@@ -7354,6 +7360,9 @@ struct Composer: View, Equatable {
             if allowAdvisory(.modelFallback), let s = session, s.modelFallback != nil {
                 ModelFallbackCard(key: key, session: s, working: status.isActive)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if isMain, allowAdvisory(.tabsMoved) {
+                TabBarNotice() // the first time the places are along the foot (#24480)
             }
             if isMain, allowAdvisory(.pushHealth) {
                 PushHealthNotice(group: key.group)

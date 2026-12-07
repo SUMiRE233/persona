@@ -77,12 +77,12 @@ func (h *Manager) builtinTools() []string {
 	return names
 }
 
-// connectorChanged is a connector's realtime event: collect the inbox or archive soon, and run the subscriptions that
+// connectorChanged is a connector's realtime event: collect its inbox or archive soon, and run the subscriptions that
 // read it (#6247), in the background: the event's caller never waits on their store.
 func (h *Manager) connectorChanged(id string, scope connector.Scope) {
 	switch scope {
 	case connector.ScopeInbox:
-		h.kickInbox()
+		h.kickInboxForConnector(id)
 	case connector.ScopeChats, connector.ScopeItems:
 		h.kbKick(id, scope)
 	}
@@ -155,7 +155,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	now := time.Now().UTC()
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session,
-		Kind: proto.IxPermission, ToolName: name, Summary: summary, ToolInput: prep.Input(),
+		Kind: proto.IxPermission, ToolName: name, Summary: summary, Format: prep.Format(), ToolInput: prep.Input(),
 		SessionTitle: "Persona", Cwd: h.askerCwd(by),
 		DecisionClass: class, OutwardWrite: class == proto.DecisionOutward, Private: privacyReview,
 		CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute),

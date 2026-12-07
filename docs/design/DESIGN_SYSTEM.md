@@ -1454,6 +1454,15 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
 ### 3.5 Navigation
 
 - Shell (compact width): Assistant and Agents as pages on a strip, a drawer sidebar, no tab bar. Top bar: persona button, `ShellSwitch`, circle button (`apple/Persona/DesignSystem/ShellComponents.swift:24,739,775`). Both destinations of the switch across the top look tappable at rest (#13450): the chosen one sits on the pill, and each other one is outlined, a hairline capsule where it is (`Size.hairline`: Liquid Glass in `Theme.cardStroke`, as the app's other glass capsules are edged; BeautifulUI in `lineStrong`, lighter than the chosen capsule's ring), faded by how far the pill is from it, so the pill takes it in as it glides with the strip. While tapping the chosen one again opens its menu, its name is followed by the pull-down mark (`Theme.Icon.pullDown`, small, in the name's quieter color, not read by VoiceOver: the menu says what it is), and the name gives way to the mark within the segment's 72 pt; a segment with no menu has no mark, and the bar that stands in while the strip slides marks what the page's bar marks at rest. A finger on a segment fills it with `Theme.Fill.pressed`. Each segment is hit the capsule's whole height, 44 pt at the default text size: the capsule's padding above and below is inside the segment's button or menu, and the capsule is drawn as before; the Agents count hangs off the corner of that hit frame, clear of the mark. iPhone Duo's tab bar keeps its own look. Re-tapping Assistant opens its menu. Explicitly selecting Agents opens its list, clearing any retained detail navigation; re-tapping Agents from a detail returns to the list. Re-tapping Agents while already at the list opens the existing list-options menu. A card, notification or session link remains a targeted open and goes directly to that Agent, not through the list. This list-first rule serves people moving between their everyday Assistant conversation and Agent work, without a setting or a new visual style.
+- **Phone tab bar (iOS, #24480, `ShellTabBar`)**: the iPhone's places along the foot — Agents, Assistant, the pages
+  pinned there (at most two) and More, in that order (the owner, 2026-12-06). Symbols only, flat, with no capsule and
+  no box round the chosen one (the owner, 2026-12-06): the chosen place is `Color.primary` and the others
+  `Color.secondary`, and chosen Assistant shows the persona's still face as the iPhone Duo's bar does. Counts sit at a
+  symbol's corner (`TabBarCount`), and More carries a dot while a page under it waits on the owner. The page fades out
+  under the bar (no bar of its own, 3.12). It is a bar of fixed items (6.2) and shows only on each place's root, never
+  while the keyboard is up. Who it serves: anyone on a phone — the assistant and whatever they use daily, one thumb
+  away. The layout is Settings › Appearance › Sidebar › Tab Bar, what a phone gets with nothing picked
+  (`docs/apple/ios.md` "Tab Bar layout").
 - **Phone tab bar (web, opt-in, #16761)**: Settings › Advanced › Appearance › **Phone navigation** › **Tab bar** puts four
   places along the bottom of a narrow web page: the main chat, Agents, **External** (the chats Lark /agent and other
   extensions opened, `/history/external`) and Settings (`web/src/views/PhoneTabBar.tsx`, `web/src/lib/phone-nav.ts`).
@@ -2962,9 +2971,9 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   questions and approvals are one pager over the composer (`QuestionDock`), opened from a **To Decide** entry (zh-Hans
   待选择, `QuestionDockEntry`) first in the row of entries, drawn as they are (`DockCapsule`, the needs-you tone; the
   selected look while the pager is open). One card at a time, the conversation's own first and then the tasks' oldest
-  first; over it, while there are two or more, the dots (a window of seven), "2 / 5" and ‹ › (a sideways swipe on the card
+  first; over it, while there are two or more, "2 / 5" and ‹ › (no dots since #24716; a sideways swipe on the card
   does the same; on a phone the card keeps that drag from the drawer and the Assistant | Agents strip, `SwipePageMark`). Answering a card moves on to the one that takes its place; a card that comes in never takes the pager
-  away from the one shown. The card's title row keeps View in Chat, Skip and the fold, whose chevron (and a tap on the row)
+  away from the one shown. The card's title row keeps View in Chat, the ⋯ with Skip (#24224) and the fold, whose chevron (and a tap on the row)
   collapses the pager into the entry: it stays collapsed while a card the owner put away still waits, the entry saying
   "+N" for what came since, and opens again for a fresh round. One card is drawn at a time; a question card paged
   away or collapsed keeps its page, picks and typed answers on the device (`QuestionFormMemory`) and starts there again. Skip is not unified yet: in the pager a question read off a
@@ -2974,7 +2983,7 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   pager and a tray show one at a time, the pager stepping aside while a tray is open. The iOS pager is capped as a lone
   question card (#6277), owns the grabber (#12306), and in a voice call stays open at half the page. The Web pager
   (#23279) puts "‹ 2 / 5 ›" in the card's header as one chip whose arrows page, the task's name as the header's source,
-  and View in Chat and Skip in the card's ⋯; the dots stay over the card. A card drawn by a module, or one that cannot
+  and View in Chat and Skip in the card's ⋯, with no dots over the card (#24716). A card drawn by a module, or one that cannot
   be answered here, keeps the chip, View in Chat and Collapse in a line over it. It
   scrolls inside the composer's existing height limit. Reading upward more than 60 pixels from the end folds an
   open pager into the entry to give the reply more room, unless a control in the card has focus (#22140). Returning
