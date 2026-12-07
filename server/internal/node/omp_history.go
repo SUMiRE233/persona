@@ -149,7 +149,7 @@ func (n *Node) ompHistory(q sessionhistory.Query, ownedOnly bool, runtimeIDs map
 		}
 		var r sessionhistory.Row
 		r.Session = s
-		r.Source = sessionhistory.SourceOmp
+		r.Source = historySourceOmp
 		r.ActiveAt = updated
 		out = append(out, historyItem(r))
 	}

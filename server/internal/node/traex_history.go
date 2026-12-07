@@ -172,7 +172,7 @@ func (n *Node) traexHistory(q sessionhistory.Query, ownedOnly bool) []sessionhis
 		n.decorate(&s)
 		var r sessionhistory.Row
 		r.Session = s
-		r.Source = sessionhistory.SourceTraex
+		r.Source = historySourceTraex
 		r.ActiveAt = updated
 		out = append(out, historyItem(r))
 	}

@@ -256,19 +256,19 @@ func TestOmpHistoryViaSessionsHistory(t *testing.T) {
 		rows[r.Session.SessionID] = r
 	}
 	recent, ok := rows[recentID]
-	if !ok || recent.Session.Agent != ompAgent || recent.Source != sessionhistory.SourceOmp {
+	if !ok || recent.Session.Agent != ompAgent || recent.Source != historySourceOmp {
 		t.Fatalf("recent omp row missing or mislabeled: %+v ok=%v", recent, ok)
 	}
 	old, ok := rows[oldID]
 	if !ok {
 		t.Fatal("the 40-day-old omp session is absent from sessions.history (7-day cap regressed)")
 	}
-	if old.Session.Agent != ompAgent || old.Source != sessionhistory.SourceOmp || !old.ActiveAt.Equal(oldMod) {
+	if old.Session.Agent != ompAgent || old.Source != historySourceOmp || !old.ActiveAt.Equal(oldMod) {
 		t.Fatalf("old omp row wrong: %+v", old)
 	}
 	var state *sessionhistory.SourceState
 	for i := range ans.Sources {
-		if ans.Sources[i].Source == sessionhistory.SourceOmp {
+		if ans.Sources[i].Source == historySourceOmp {
 			state = &ans.Sources[i]
 		}
 	}

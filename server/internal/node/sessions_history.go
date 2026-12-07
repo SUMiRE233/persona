@@ -26,6 +26,15 @@ import (
 // runtimeHistoryTimeout bounds one runtime's answer to one sessions.history page.
 var runtimeHistoryTimeout = 30 * time.Second
 
+// Node-built-in history source names for the readers this package owns (TRAE CLI threads and stopped omp session
+// files). The core sessionhistory contract carries Source as an opaque string and its exported source vocabulary is
+// under a shrink-only domain-rule baseline, so these node-owned sources stay unexported constants here rather than
+// new core constants; the hub relays the strings unchanged.
+const (
+	historySourceTraex = "traex"
+	historySourceOmp   = "omp"
+)
+
 type historyParams struct {
 	Since   string `json:"since"`
 	Until   string `json:"until"`
@@ -55,7 +64,7 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 	}
 	switch p.Source {
 	case "", sessionhistory.SourceClaude, sessionhistory.SourceCodex, sessionhistory.SourceRuntime,
-		sessionhistory.SourceTraex, sessionhistory.SourceOmp:
+		historySourceTraex, historySourceOmp:
 	default:
 		return sessionhistory.Answer{}, errors.Join(sessionhistory.ErrInvalid, errors.New("unknown source "+p.Source))
 	}
@@ -115,24 +124,24 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (sessio
 			}
 		}
 	}
-	if wants(sessionhistory.SourceTraex) {
+	if wants(historySourceTraex) {
 		traexItems := n.traexHistory(q, ownedOnly)
 		var traexPart sessionhistory.Part[sessionhistory.Row]
 		traexPart.Items = sessionhistory.After(traexItems, after)
 		parts = append(parts, traexPart)
 		var traexState sessionhistory.SourceState
-		traexState.Source = sessionhistory.SourceTraex
+		traexState.Source = historySourceTraex
 		traexState.Honored = true
 		traexState.Complete = true
 		ans.Sources = append(ans.Sources, traexState)
 	}
-	if wants(sessionhistory.SourceOmp) {
+	if wants(historySourceOmp) {
 		ompItems := n.ompHistory(q, ownedOnly, runtimeHistoryIDs)
 		var ompPart sessionhistory.Part[sessionhistory.Row]
 		ompPart.Items = sessionhistory.After(ompItems, after)
 		parts = append(parts, ompPart)
 		var ompState sessionhistory.SourceState
-		ompState.Source = sessionhistory.SourceOmp
+		ompState.Source = historySourceOmp
 		ompState.Honored = true
 		ompState.Complete = true
 		ans.Sources = append(ans.Sources, ompState)

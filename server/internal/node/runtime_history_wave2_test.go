@@ -41,7 +41,7 @@ func TestTraexHistoryUncappedAndReported(t *testing.T) {
 	if !ok {
 		t.Fatal("the 40+ day-old TRAE thread is absent from sessions.history")
 	}
-	if old.Session.Agent != traexAgent || old.Source != sessionhistory.SourceTraex {
+	if old.Session.Agent != traexAgent || old.Source != historySourceTraex {
 		t.Fatalf("old traex row mislabeled: agent=%q source=%q", old.Session.Agent, old.Source)
 	}
 	if !old.ActiveAt.Equal(time.UnixMilli(oldMS).UTC()) {
@@ -55,7 +55,7 @@ func TestTraexHistoryUncappedAndReported(t *testing.T) {
 	}
 	var state *sessionhistory.SourceState
 	for i := range ans.Sources {
-		if ans.Sources[i].Source == sessionhistory.SourceTraex {
+		if ans.Sources[i].Source == historySourceTraex {
 			state = &ans.Sources[i]
 		}
 	}

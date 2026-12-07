@@ -36,8 +36,6 @@ const (
 	SourceClaude  = "claude"  // Claude Code transcripts the node reads itself
 	SourceCodex   = "codex"   // Codex rollouts the node reads itself (codex_history and Codex app-server threads)
 	SourceRuntime = "runtime" // a connected runtime's listHistory (Row.Runtime / SourceState.Runtime: its id)
-	SourceTraex   = "traex"   // TRAE CLI threads the node reads from its state/history databases (traex_history.go)
-	SourceOmp     = "omp"     // stopped omp session files the node reads itself (ompdisk.go, omp_transcript.go)
 )
 
 // Reasons a source was not honored (SourceState.Reason).
