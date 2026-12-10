@@ -90,14 +90,17 @@ export class OpencodeAcpClient extends EventEmitter {
 
     child.stdin?.on('error', (err) => {
       this.log(`opencode acp stdin error: ${err?.message ?? err}`)
-      if (this.proc === child) {
-        this._failAll(new Error(`opencode acp stdin error: ${err?.message ?? err}`))
-        this._clearProc()
-        this._terminateChild(child)
-      }
+      this._retireProc(child, new Error(`opencode acp stdin error: ${err?.message ?? err}`))
+    })
+    child.stdout?.on('error', (err) => {
+      this.log(`opencode acp stdout error: ${err?.message ?? err}`)
+      this._retireProc(child, new Error(`opencode acp stdout error: ${err?.message ?? err}`))
     })
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk) => { if (this.proc === child) this._onStdout(chunk) })
+    child.stderr?.on('error', (err) => {
+      this.log(`opencode acp stderr error: ${err?.message ?? err}`)
+    })
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk) => {
       for (const line of String(chunk).split(/\r?\n/)) {
@@ -164,6 +167,13 @@ export class OpencodeAcpClient extends EventEmitter {
     }, STOP_GRACE_MS)
     killTimer.unref?.()
     child.once('exit', () => clearTimeout(killTimer))
+  }
+
+  _retireProc(child, err) {
+    if (!child || this.proc !== child) return
+    this._failAll(err)
+    this._clearProc()
+    this._terminateChild(child)
   }
 
   _clearProc() {
@@ -274,10 +284,18 @@ export class OpencodeAcpClient extends EventEmitter {
   }
 
   _write(obj) {
-    if (!this.proc?.stdin || this.proc.stdin.destroyed || !this.proc.stdin.writable) {
+    const child = this.proc
+    if (!child?.stdin || child.stdin.destroyed || !child.stdin.writable) {
       throw new Error('opencode acp stdin is closed')
     }
-    this.proc.stdin.write(`${JSON.stringify(obj)}\n`)
+    const line = `${JSON.stringify(obj)}\n`
+    try {
+      child.stdin.write(line)
+    } catch (err) {
+      this.log(`opencode acp stdin write failed: ${err?.message ?? err}`)
+      this._retireProc(child, err)
+      throw err
+    }
   }
 
   _callRaw(method, params, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
