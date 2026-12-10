@@ -1,7 +1,4 @@
-// Minimal JSON-RPC 2.0 stdio client for `opencode acp` (zero external dependencies).
-// Handles initialization, session/new, session/load, session/prompt, session/set_config_option,
-// session/cancel, session/close, streaming `session/update` notifications, and server-initiated
-// `session/request_permission` callbacks.
+// Minimal JSON-RPC 2.0 stdio client for `opencode acp`.
 
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -11,8 +8,7 @@ const DEFAULT_RPC_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 const childExited = (child) => !child || child.exitCode != null || child.signalCode != null
 
-// Dedicated workers must not inherit a user's fixed/public server listener.
-// Keep ordinary ACP arguments untouched, and never mutate the supplied array.
+// Strip fixed/public listener flags for dedicated workers without mutating args.
 export function privateAcpArgs(args = ['acp']) {
   const result = []
   for (let index = 0; index < args.length; index++) {
@@ -88,19 +84,16 @@ export class OpencodeAcpClient extends EventEmitter {
     this.agentInfo = null
     this.emit('process', child.pid ?? 0)
 
-    child.stdin?.on('error', (err) => {
-      this.log(`opencode acp stdin error: ${err?.message ?? err}`)
-      this._retireProc(child, new Error(`opencode acp stdin error: ${err?.message ?? err}`))
-    })
-    child.stdout?.on('error', (err) => {
-      this.log(`opencode acp stdout error: ${err?.message ?? err}`)
-      this._retireProc(child, new Error(`opencode acp stdout error: ${err?.message ?? err}`))
-    })
+    const onPipeErr = (stream, retire) => (err) => {
+      const msg = `opencode acp ${stream} error: ${err?.message ?? err}`
+      this.log(msg)
+      if (retire) this._retireProc(child, new Error(msg))
+    }
+    child.stdin?.on('error', onPipeErr('stdin', true))
+    child.stdout?.on('error', onPipeErr('stdout', true))
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk) => { if (this.proc === child) this._onStdout(chunk) })
-    child.stderr?.on('error', (err) => {
-      this.log(`opencode acp stderr error: ${err?.message ?? err}`)
-    })
+    child.stderr?.on('error', onPipeErr('stderr', false))
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk) => {
       for (const line of String(chunk).split(/\r?\n/)) {
@@ -211,7 +204,6 @@ export class OpencodeAcpClient extends EventEmitter {
   }
 
   _handleMessage(msg) {
-    // Response to our RPC request
     if (msg.id !== undefined && msg.method === undefined) {
       const entry = this.pending.get(msg.id)
       if (!entry) return
@@ -227,7 +219,6 @@ export class OpencodeAcpClient extends EventEmitter {
       }
       return
     }
-    // Server-initiated request (e.g. session/request_permission)
     if (msg.id !== undefined && typeof msg.method === 'string') {
       const expectedProc = this.proc
       const expectedGen = this.generation
@@ -236,7 +227,6 @@ export class OpencodeAcpClient extends EventEmitter {
       })
       return
     }
-    // Notification (e.g. session/update)
     if (typeof msg.method === 'string') {
       if (msg.method === 'session/update') this.emit('update', msg.params)
       this.emit('notification', msg.method, msg.params)
@@ -288,9 +278,8 @@ export class OpencodeAcpClient extends EventEmitter {
     if (!child?.stdin || child.stdin.destroyed || !child.stdin.writable) {
       throw new Error('opencode acp stdin is closed')
     }
-    const line = `${JSON.stringify(obj)}\n`
     try {
-      child.stdin.write(line)
+      child.stdin.write(`${JSON.stringify(obj)}\n`)
     } catch (err) {
       this.log(`opencode acp stdin write failed: ${err?.message ?? err}`)
       this._retireProc(child, err)
