@@ -551,9 +551,9 @@ func TestDistBudget(t *testing.T) {
 	// result with a note saying so (`mcp-proxy.mjs`, #31561), adds 329 B packed (476,162 B on main 5046a376b8 to
 	// 476,491 B, measured with Go 1.27.1).
 	// Supporting unprivileged Windows directory junctions in `installCurrent` and `currentHash`
-	// (`integrations/runtime-sdk/lib/package.js`, #31702) adds 154 B packed (476,491 B on main 3ccc246e04 to
-	// 476,645 B, measured with Go 1.27.1).
-	const budget = 476_645
+	// (`integrations/runtime-sdk/lib/package.js`, #31702) adds 154 B packed (477,004 B on main 8b8bb55c07 to
+	// 477,158 B, measured with Go 1.27.1).
+	const budget = 477_158
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
