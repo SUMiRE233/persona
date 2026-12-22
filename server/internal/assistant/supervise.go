@@ -293,8 +293,8 @@ func (p *TaskProgress) view() *TaskProgress {
 	return &out
 }
 
-// view borrows immutable review history. Writers clone before editing and
-// replace the ledger under the book lock. Formatting owns state and criteria.
+// view borrows review history: use it on a ledger the caller owns (a fresh decode, a copyTodoLocked snapshot).
+// Writers clone before editing and replace the ledger under the book lock; a book row leaves the lock through clone.
 func (v *Supervision) view() *Supervision {
 	if v == nil {
 		return nil
@@ -522,7 +522,7 @@ func (s *Service) restoreParkAfterSideTurn(ctx context.Context, id string, work 
 		r := &v.Reviews[len(v.Reviews)-1]
 		blocked := r.Verdict != reviewParked || r.AgentWait != nil || r.Handoff != nil || r.Decided != "" || r.Reply != nil ||
 			r.ExternalPR != nil && r.ExternalPR.wakes(r) || r.ExternalIssue != nil && r.ExternalIssue.State == "closed" ||
-			r.DeployObservation.Commit != "" || r.WatchObservation != nil && r.WatchObservation.Hit ||
+			r.DeployObservation.HasBuild() || r.WatchObservation != nil && r.WatchObservation.Hit ||
 			r.Evidence != nil && r.Evidence.WakeOn != nil && r.Evidence.WakeOn.Woke != nil
 		var restored bool
 		restored, absorb = taskapp.RestoreParkAfterSideTurn(&v.State, r.Until, work, now, &r.ParkEndedAt, &r.ParkRestoredAt, blocked)
@@ -947,7 +947,7 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 			cur.UpdatedAt = now.UTC()
 		}
 	}
-	s.todos.mu.Unlock()
+	s.todos.unlockMutated()
 	s.todosChanged(ctx)
 	after := t // a review or an owner wait opened a round (a judgment closes its own)
 	if after.Supervision = v; roundbind.RoundOpened(roundOpens(after)).After(roundbind.RoundOpened(roundOpens(t))) {
@@ -991,7 +991,7 @@ func (s *Service) refreshTodoSupervision(ctx context.Context, id string) {
 			cur.Supervision = next
 			cur.resetReopenedUserCheck(time.Time{})
 		}
-		s.todos.mu.Unlock()
+		s.todos.unlockMutated()
 		s.todosChanged(ctx)
 		return
 	}
